@@ -83,6 +83,13 @@ function nextArg(args, i, flag) {
   return args[i + 1];
 }
 
+function parseStrictNumber(raw, flag) {
+  if (String(raw).trim() === '') fail(`${flag} must be a number`);
+  const n = Number(raw);
+  if (!Number.isFinite(n)) fail(`${flag} must be a finite number`);
+  return n;
+}
+
 function even(n) {
   const rounded = Math.round(n);
   return Math.max(2, rounded - (rounded % 2));
@@ -297,10 +304,10 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--per-shot') perShotDir = nextArg(args, i++, a);
   else if (a === '--crops') cropsDir = nextArg(args, i++, a);
   else if (a === '--diff') diffDir = nextArg(args, i++, a);
-  else if (a === '--height') height = Number(nextArg(args, i++, a));
+  else if (a === '--height') height = parseStrictNumber(nextArg(args, i++, a), a);
   else if (a === '--aspect') aspect = nextArg(args, i++, a);
-  else if (a === '--crop-height') cropHeight = Number(nextArg(args, i++, a));
-  else if (a === '--crop-frac') cropFrac = Number(nextArg(args, i++, a));
+  else if (a === '--crop-height') cropHeight = parseStrictNumber(nextArg(args, i++, a), a);
+  else if (a === '--crop-frac') cropFrac = parseStrictNumber(nextArg(args, i++, a), a);
   else if (a === '--prefix') prefix = nextArg(args, i++, a);
   else if (a === '--ext') ext = nextArg(args, i++, a).replace(/^\./, '').toLowerCase();
   else if (a === '--blind') blind = true;

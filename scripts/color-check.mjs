@@ -89,9 +89,17 @@ function nextArg(args, i, flag) {
   return args[i + 1];
 }
 
-function parseNonNegNumber(raw, flag) {
+function parsePositiveNumber(raw, flag) {
+  if (String(raw).trim() === '') fail(`${flag} must be a positive finite number`);
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) fail(`${flag} must be a non-negative finite number`);
+  if (!Number.isFinite(n) || n <= 0) fail(`${flag} must be a positive finite number`);
+  return n;
+}
+
+function parseStrictInt(raw, flag) {
+  if (String(raw).trim() === '') fail(`${flag} must be an integer`);
+  const n = Number(raw);
+  if (!Number.isInteger(n)) fail(`${flag} must be an integer`);
   return n;
 }
 
@@ -168,9 +176,10 @@ function measureSpatial(refPath, renderPath, refDims, maxWidth) {
   let targetH = Math.round((targetW * refDims.h) / refDims.w);
   targetH = Math.max(DEFAULTS.MIN_SPATIAL_DIM, even(targetH));
 
-  // Keep scale+pad in rgb24 (pad does not support gbrp), then convert to planar gbrp
+  // Trim to frame 0 (consistent with decodeRgb and side-by-side.mjs for multi-frame GIF/WebP),
+  // keep scale+pad in rgb24 (pad does not support gbrp), then convert to planar gbrp
   // for lossless RGB SSIM/PSNR without silent yuv420p fallback.
-  const fit = `format=rgb24,scale=w=${targetW}:h=${targetH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp`;
+  const fit = `trim=end_frame=1,setpts=PTS-STARTPTS,format=rgb24,scale=w=${targetW}:h=${targetH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp`;
   const graph = [
     `[0:v]${fit},split=2[r1][r2]`,
     `[1:v]${fit},split=2[n1][n2]`,
@@ -194,7 +203,7 @@ function measureSpatial(refPath, renderPath, refDims, maxWidth) {
   }
 
   const out = `${res.stderr || ''}\n${res.stdout || ''}`;
-  const ssimMatch = /SSIM\s+.*?\bAll:([0-9.]+)\s+\(([^)]+)\)/.exec(out);
+  const ssimMatch = /SSIM\s+.*?\bAll:(-?[0-9.]+)\s+\(([^)]+)\)/.exec(out);
   const psnrMatch = /PSNR\s+.*?\baverage:(inf|[0-9.]+)/i.exec(out);
   if (!ssimMatch || !psnrMatch) {
     fail(`could not parse ffmpeg SSIM/PSNR output for ${refPath} vs ${renderPath}`);
@@ -336,6 +345,12 @@ function loadPrevReport(filePath) {
     ) {
       fail(`--prev entry for shot "${p?.shot ?? 'unknown'}" is missing required numeric fields`);
     }
+    if (p.flags !== undefined && !Array.isArray(p.flags)) {
+      fail(`--prev entry for shot "${p.shot}" has non-array "flags"`);
+    }
+    if (p.spatial !== undefined && p.spatial !== null && (typeof p.spatial !== 'object' || !Number.isFinite(p.spatial.ssim))) {
+      fail(`--prev entry for shot "${p.shot}" has invalid "spatial" object (expected numeric ssim)`);
+    }
   }
   return parsed;
 }
@@ -372,11 +387,11 @@ function evaluateRegression(prevReport, currPairs, opts) {
     const reasons = [];
     const improvements = [];
 
-    const satAbsChange = Math.abs(curr.saturation.meanDelta) - Math.abs(prev.saturation.meanDelta);
-    const valAbsChange = Math.abs(curr.brightness.meanDelta) - Math.abs(prev.brightness.meanDelta);
-    const conAbsChange = Math.abs(curr.contrast.delta) - Math.abs(prev.contrast.delta);
-    const worstSatChange = Math.abs(curr.saturation.worstDelta) - Math.abs(prev.saturation.worstDelta);
-    const worstValChange = Math.abs(curr.brightness.worstDelta) - Math.abs(prev.brightness.worstDelta);
+    const satAbsChange = round3(Math.abs(curr.saturation.meanDelta) - Math.abs(prev.saturation.meanDelta));
+    const valAbsChange = round3(Math.abs(curr.brightness.meanDelta) - Math.abs(prev.brightness.meanDelta));
+    const conAbsChange = round3(Math.abs(curr.contrast.delta) - Math.abs(prev.contrast.delta));
+    const worstSatChange = round3(Math.abs(curr.saturation.worstDelta) - Math.abs(prev.saturation.worstDelta));
+    const worstValChange = round3(Math.abs(curr.brightness.worstDelta) - Math.abs(prev.brightness.worstDelta));
 
     const satFloor = Math.min(opts.warnSat, DEFAULTS.REG_SAT_FLOOR);
     const valFloor = Math.min(opts.warnVal, DEFAULTS.REG_VAL_FLOOR);
@@ -421,7 +436,8 @@ function evaluateRegression(prevReport, currPairs, opts) {
       warnings.push(`${curr.shot}: spatial comparison skipped (current run omitted --spatial)`);
     }
 
-    if (curr.flags.includes('ASPECT_MISMATCH') && !(prev.flags || []).includes('ASPECT_MISMATCH')) {
+    const prevFlags = Array.isArray(prev.flags) ? prev.flags : [];
+    if (curr.flags.includes('ASPECT_MISMATCH') && !prevFlags.includes('ASPECT_MISMATCH')) {
       reasons.push('new aspect ratio mismatch between reference and render');
     }
 
@@ -482,21 +498,21 @@ const inputs = [];
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === '--grid') grid = Number(nextArg(args, i++, a));
-  else if (a === '--width') sampleWidth = Number(nextArg(args, i++, a));
+  if (a === '--grid') grid = parseStrictInt(nextArg(args, i++, a), a);
+  else if (a === '--width') sampleWidth = parseStrictInt(nextArg(args, i++, a), a);
   else if (a === '--spatial') spatial = true;
-  else if (a === '--spatial-width') spatialMaxWidth = Number(nextArg(args, i++, a));
+  else if (a === '--spatial-width') spatialMaxWidth = parseStrictInt(nextArg(args, i++, a), a);
   else if (a === '--out-json') outJson = nextArg(args, i++, a);
   else if (a === '--prev') prevFile = nextArg(args, i++, a);
   else if (a === '--fail-on-regression') failOnRegression = true;
-  else if (a === '--warn-sat') warnSat = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--warn-val') warnVal = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--warn-con') warnCon = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--reg-sat') regSat = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--reg-val') regVal = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--reg-con') regCon = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--reg-worst') regWorst = parseNonNegNumber(nextArg(args, i++, a), a);
-  else if (a === '--reg-ssim') regSsim = parseNonNegNumber(nextArg(args, i++, a), a);
+  else if (a === '--warn-sat') warnSat = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--warn-val') warnVal = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--warn-con') warnCon = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--reg-sat') regSat = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--reg-val') regVal = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--reg-con') regCon = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--reg-worst') regWorst = parsePositiveNumber(nextArg(args, i++, a), a);
+  else if (a === '--reg-ssim') regSsim = parsePositiveNumber(nextArg(args, i++, a), a);
   else if (a === '--prefix') prefix = nextArg(args, i++, a);
   else if (a === '--json') asJson = true;
   else if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
