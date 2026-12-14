@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.03` | Point README install URLs and license back to upstream `Leonxlnx/cook` for upstream PR. |
 | `20261214.02` | Document Round 0 greybox/pipeline calibration, opt-in `--diff`/`--spatial` for "recreate closely" runs, and `--prev` pre-critic regression gate. |
 | `20261214.01` | Dual-harness README covering Antigravity + Gemini alongside Claude Code and Codex, plus upgraded `side-by-side.mjs` and `color-check.mjs`. |
 
@@ -23,10 +24,10 @@ Clone or copy into your global or workspace skills directory:
 
 ```bash
 # Global (all workspaces)
-git clone https://github.com/tsella/cook.git ~/.agents/skills/cook
+git clone https://github.com/Leonxlnx/cook.git ~/.agents/skills/cook
 
 # Or project-scoped
-git clone https://github.com/tsella/cook.git .agents/skills/cook
+git clone https://github.com/Leonxlnx/cook.git .agents/skills/cook
 ```
 
 Antigravity auto-discovers the skill from `SKILL.md`. Trigger it naturally ("go cook", "match these references", "iterate until it matches") and pair multi-hour or overnight runs with `/goal` and periodic `/compact`.
@@ -36,7 +37,7 @@ Antigravity auto-discovers the skill from `SKILL.md`. Trigger it naturally ("go 
 Use the [skills CLI](https://github.com/vercel-labs/skills) or copy manually:
 
 ```bash
-npx skills add tsella/cook
+npx skills add Leonxlnx/cook
 ```
 
 Manual locations:
@@ -155,4 +156,4 @@ All upstream demos: [leonlin.de/demos](https://leonlin.de/demos)
 
 ## License
 
-MIT. Original skill by Leon Lin ([@LexnLin](https://x.com/LexnLin)). Antigravity & Gemini adaptation in this fork.
+MIT. Made by Leon Lin ([@LexnLin](https://x.com/LexnLin)).
