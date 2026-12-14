@@ -33,7 +33,7 @@ define_subagent(
 ```
 
 - **Model choice:** Invoke critics with `Model: "inherit"` or `Model: "pro"`. Never use `flash_lite` (and avoid `flash` as sole critic) for strict art-direction or material fidelity judgment.
-- **Zero-context isolation:** Pass *only* the current round's per-shot comparison paths (`cook/compare/rNN/S01.jpg`, ...), detail crop paths (`cook/compare/rNN/crops/S01_crops.jpg`, ...), and the rubric prompt from [references/loop-and-critics.md](./references/loop-and-critics.md). Never pass source code, git diffs, prior scores, elapsed hours, or `--blind` answer keys.
+- **Zero-context isolation:** Pass *only* the current round's per-shot comparison paths (`cook/compare/rNN/S01.jpg`, ...), detail crop paths (`cook/compare/rNN/crops/S01_crops.jpg`, ...), and the rubric prompt from [loop-and-critics.md](./loop-and-critics.md). Never pass source code, git diffs, prior scores, elapsed hours, or `--blind` answer keys.
 - **Deterministic fan-out:** For large builds (6+ shots × 3 critics), you can use `run_workflow` (read the `run-workflow` skill first) to fan out critics in parallel and compute exact medians + spread checks in Python.
 
 ## 3. Gemini Vision & Scoring Calibration
@@ -45,7 +45,7 @@ Gemini models have specific strengths and failure modes in visual loops. Follow 
    - Always run `side-by-side.mjs` with `--per-shot` and `--crops` so critics call `read_file` on individual shots (`S01.jpg`, `S02.jpg`, ...) and 3-band detail crops (`S01_crops.jpg`). Use `--out overview.jpg` only for cross-shot palette consistency.
 2. **Enforce evidence-first scoring.**
    - Gemini (and other reasoning models) anchor upward if asked for a numeric score before listing defects.
-   - Always use the evidence-first critic prompt in [references/loop-and-critics.md](./references/loop-and-critics.md): enumerate `P0` / `P1` / `P2` defects with regions first, then deduce dimension scores strictly from the defect list.
+   - Always use the evidence-first critic prompt in [loop-and-critics.md](./loop-and-critics.md): enumerate `P0` / `P1` / `P2` defects with regions first, then deduce dimension scores strictly from the defect list.
 3. **Prefer the anchored rubric + blind-pair gate over literal `99.9%`.**
    - Unreachable stretch numbers like `99.9%` can cause Gemini to either loop forever on invisible micro-tweaks or compress every score into a noisy `93–97` band.
    - Default to the anchored 0–100 rubric (bar: `95`, `0 P0 defects`, plus passing a `--blind` pair test). Honor `99.9%` if the user explicitly asks for it, but still enforce the P0-defect and blind-pair gates.
