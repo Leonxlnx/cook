@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.04` | Credit Tom Sella (`@tsella`) for the Antigravity & Gemini adaptation in README. |
 | `20261214.03` | Point README install URLs and license back to upstream `Leonxlnx/cook` for upstream PR. |
 | `20261214.02` | Document Round 0 greybox/pipeline calibration, opt-in `--diff`/`--spatial` for "recreate closely" runs, and `--prev` pre-critic regression gate. |
 | `20261214.01` | Dual-harness README covering Antigravity + Gemini alongside Claude Code and Codex, plus upgraded `side-by-side.mjs` and `color-check.mjs`. |
@@ -156,4 +157,4 @@ All upstream demos: [leonlin.de/demos](https://leonlin.de/demos)
 
 ## License
 
-MIT. Made by Leon Lin ([@LexnLin](https://x.com/LexnLin)).
+MIT. Made by Leon Lin ([@LexnLin](https://x.com/LexnLin)). Antigravity & Gemini adaptation by Tom Sella ([@tsella](https://x.com/tsella)).
