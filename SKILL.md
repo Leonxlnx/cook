@@ -159,5 +159,5 @@ Finishing before the floor means the bar was read too loosely. Re-inspect refere
 | [references/ship.md](./references/ship.md) | Step 8: final render, `ffprobe`/loudness checks, public repo, expanded privacy scan. |
 | [templates/brief.md](./templates/brief.md) | When the user wants to fill out the brief upfront. |
 | [templates/ROUNDS.md](./templates/ROUNDS.md) | At run start: copy to `cook/ROUNDS.md`. |
-| [scripts/side-by-side.mjs](./scripts/side-by-side.mjs) | Every round: `--per-shot`, `--crops`, `--blind`, and `--out` comparisons. |
-| [scripts/color-check.mjs](./scripts/color-check.mjs) | Every round: objective per-region saturation, brightness, contrast, and hue deltas. |
+| [scripts/side-by-side.mjs](./scripts/side-by-side.mjs) | Every round: `--per-shot`, `--crops`, `--diff` ("recreate closely" only), `--blind`, and `--out` comparisons. |
+| [scripts/color-check.mjs](./scripts/color-check.mjs) | Every round: objective HSV/contrast/hue deltas, `--spatial` SSIM/PSNR ("recreate closely" only), and `--prev` regression gate. |
