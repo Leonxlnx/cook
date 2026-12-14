@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Add Round 0 pipeline calibration, pre-critic regression gate, and "recreate closely" diff/SSIM note. |
 | `20261214.01` | Dual-harness brief template for Antigravity/Gemini, Claude Code, and Codex with anchored rubric, blind-pair check, and generic hardware/pacing defaults. |
 
 # Cook brief
@@ -35,7 +36,8 @@ Time & Pacing
 - Depth over breadth: make one shot or scene exceptional before expanding.
 
 Process
-- Work in rounds: render stills at fixed reference camera presets, build per-shot comparisons + 1:1 detail crops, run scripts/color-check.mjs, let fresh zero-context critics list defects BEFORE scoring, fix the weakest part (or root pipeline cause if two rounds stall), repeat.
+- Start with a fast Round 0 greybox and color-pipeline calibration before sculpting hero detail (lock camera FOV, sRGB/tone-mapping, and baseline color.json).
+- Work in rounds: render stills at fixed reference camera presets, build per-shot comparisons + 1:1 detail crops (plus spatial diff heatmaps and SSIM if recreating closely), run scripts/color-check.mjs --prev as a pre-critic regression gate, let fresh zero-context critics list defects BEFORE scoring, fix the weakest part (or root pipeline cause if two rounds stall), repeat.
 - Share stills after every round without pausing. Do not start the final [video] render before I approve the stills.
 
 Deliverable

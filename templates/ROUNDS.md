@@ -4,6 +4,7 @@ Copy this to `cook/ROUNDS.md` at the start of a run. Keep the header current. Ad
 
 Started: [YYYY-MM-DD HH:MM, timezone]
 Harness / Model: [e.g., Antigravity / Gemini Pro, or Claude Code]
+Mode: [recreate closely | same quality, own style]
 Time: floor [8h] | cap [none]
 Bar: composition [95] | light [95] | color [95] | materials [95] | detail [95] | motion [9/10] | P0 defects [0] | blind-pair [pass]
 Calibration offset: [none yet] (from [user estimate, date])
@@ -23,17 +24,18 @@ Exact words. Close an item only when a still or clip proves it.
 
 ---
 
-## Round [NN]
+## Round [NN] (use Round 00 for Greybox & Pipeline Calibration)
 
 Time: [start] to [end] | total elapsed [h]
 Pacing / Usage: [parallel builders / critics used; quota % if applicable or "n/a"]
-Focus: [shot and dimension], because [user feedback / P0 defect / lowest score / stagnation root-cause]
+Focus: [shot and dimension], because [Round 0 calibration / user feedback / P0 defect / lowest score / stagnation root-cause]
 
 Changes:
 - [what changed, where]
 
 Stills: `cook/stills/r[NN]/`
-Compare: `cook/compare/r[NN]/` (per-shot) | `cook/compare/r[NN]/crops/` (1:1 crops) | `cook/compare/r[NN]/overview.jpg`
+Compare: `cook/compare/r[NN]/` (per-shot) | `cook/compare/r[NN]/crops/` (1:1 crops) | `cook/compare/r[NN]/diff/` ("recreate closely" only) | `cook/compare/r[NN]/color.json`
+Regression gate (`color-check.mjs --prev`): [baseline (r00) | PASS | FAILED (reverted/fixed) | OVERRIDDEN (see Decisions)]
 
 Scores, eyeballed: critic median after calibration ([n] fresh critics, [models], evidence-first)
 
@@ -47,7 +49,8 @@ Blind-pair check (when run): [X/Y fooled | not run this round] (key: `cook/compa
 Own score (logged, never decides): [ ]
 
 Measured (command and result):
-- [color-check S01: sat delta [+/-0.000], val delta [+/-0.000], contrast [+/-0.000], flags [OK / TOO_GREY], worst [rXcY]]
+- [color-check S01: sat delta [+/-0.000], val delta [+/-0.000], contrast [+/-0.000], flags [OK / TOO_GREY / ASPECT_MISMATCH], worst [rXcY]]
+- [spatial S01 ("recreate closely" only): SSIM [0.0000] (vs prev [+/-0.0000]), PSNR [NN.NN dB]]
 - [render: [N] s per frame at [resolution], [N] sub-frames]
 - [audio (if applicable): max_volume [dB], mean_volume [dB], reviewed by ear [yes/no]]
 

@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Document Round 0 greybox/pipeline calibration, opt-in `--diff`/`--spatial` for "recreate closely" runs, and `--prev` pre-critic regression gate. |
 | `20261214.01` | Dual-harness README covering Antigravity + Gemini alongside Claude Code and Codex, plus upgraded `side-by-side.mjs` and `color-check.mjs`. |
 
 <div align="center">
@@ -69,7 +70,7 @@ Want full control? Fill in [templates/brief.md](templates/brief.md) and send tha
 3. **Bar.** One score per dimension (composition, light, color, materials, detail near and far, motion) using an anchored 0–100 rubric (default `95/100`, `0 P0` defects, blind-pair pass; or a stretch bar like `99.9%` / `≥ 9/10` for video). User estimates calibrate every score.
 4. **Rules.** Zero external assets by default for code-flex builds, honest sound/asset policy, slop ban list, faithful color pipeline, deterministic offline rendering whenever realtime hardware cannot hold target quality.
 5. **Time & Pacing.** A floor for demos (at least 8h; finishing in 2h means the bar was read too loosely), a hard cap for small jobs, bounded parallel subagents, and per-round checkpointing.
-6. **Loop.** Build (disjoint parallel waves), render stills at fixed shot presets, generate per-shot comparisons + 1:1 detail crops, measure objective color/contrast deltas, score with zero-context evidence-first critics, fix the weakest gap (or pipeline root cause on stagnation), log in `cook/ROUNDS.md`, repeat.
+6. **Loop.** Run a fast **Round 0** greybox & color-pipeline calibration first (locks FOV, `sRGB`/tone-mapping, and baseline `color.json` before hero sculpting). Each round: build in disjoint parallel waves, render fixed shot presets, generate per-shot comparisons + 1:1 detail crops (plus spatial diff heatmaps & SSIM on `"recreate closely"` runs only), pass the `--prev` pre-critic regression gate, score with zero-context evidence-first critics, fix the weakest gap (or pipeline root cause on stagnation), log in `cook/ROUNDS.md`, repeat.
 7. **Gate.** Stills and progress notes go to you after every round without pausing. No costly final render before you explicitly approve.
 8. **Ship.** First frame is the thumbnail, best scene first, no text on screen, licensed music credited, `ffprobe` + loudness verification, secret/path privacy scan, public repo only if `BRIEF.md` allows it.
 
@@ -81,7 +82,8 @@ See [references/antigravity-gemini.md](references/antigravity-gemini.md) for the
 
 - **Native multimodal video & audio:** Gemini inspects `.mp4` motion clips and `.wav`/`.mp3` soundtracks directly via `read_file`, paired with `ffmpeg` loudness/clipping checks (no external listening skill required).
 - **Built-in reference generation:** Uses Antigravity's `image-generator` subagent (Nano Banana) during intake when the user has no references yet.
-- **Sharp vision inputs:** Generates per-shot side-by-side images (`--per-shot`) and 3-band 1:1 detail crops (`--crops`: horizon, center, foreground) instead of relying on a single tall stacked strip that downsamples distant foliage and materials.
+- **Sharp vision inputs:** Generates per-shot side-by-side images (`--per-shot`) and 3-band 1:1 detail crops (`--crops`: horizon, center, foreground) instead of relying on a single tall stacked strip that downsamples distant foliage and materials. For `"recreate closely"` runs with locked framing, also generates spatial diff heatmaps (`--diff`) and lossless RGB SSIM/PSNR (`--spatial`).
+- **Pre-critic regression gate:** Persists `color.json` each round and checks `--prev` before launching critics so objective color, contrast, aspect, or SSIM regressions are caught before spending critic turns.
 - **Evidence-first & blind-pair critics:** Fresh read-only `cook-critic` subagents enumerate region-specific `P0/P1/P2` defects *before* assigning scores, and validate milestones with true randomized `--blind` L/R pairs.
 - **Non-blocking Artifact gallery:** Publishes round stills into a persistent Antigravity Artifact (`cook_gallery.md` with ````carousel```` slides) + `update_focus`, while mid-run queued user messages steer the next round automatically.
 - **Long-context hygiene:** Compacts visual history every 4–6 rounds and triggers a root-cause pipeline review if 2 consecutive rounds stall.
@@ -98,24 +100,25 @@ references/rules.md              assets, sound, slop ban list, color pipeline, o
 references/ship.md               final render, ffprobe/loudness checks, repo, expanded privacy scan
 templates/brief.md               fill-in brief for Antigravity, Claude Code, and Codex
 templates/ROUNDS.md              the round ledger
-scripts/side-by-side.mjs         --per-shot, --crops, --blind, and --out comparisons (Node + ffmpeg)
-scripts/color-check.mjs          aspect-preserving per-region HSV/contrast/hue delta checker
+scripts/side-by-side.mjs         --per-shot, --crops, --diff, --blind, and --out (Node + ffmpeg)
+scripts/color-check.mjs          HSV/contrast/hue deltas, --spatial SSIM/PSNR, --prev regression gate
 ```
 
 ## Scripts
 
-Build per-shot comparisons, 3-band 1:1 detail crops, and an overview sheet in one command:
+Build per-shot comparisons, 3-band 1:1 detail crops, an overview sheet, and (for `"recreate closely"` runs only) spatial diff heatmaps in one command:
 
 ```bash
 node scripts/side-by-side.mjs \
   --per-shot cook/compare/r01 \
   --crops cook/compare/r01/crops \
+  --diff cook/compare/r01/diff \
   --out cook/compare/r01/overview.jpg \
   --aspect auto \
   ref1.png render1.png ref2.png render2.png
 ```
 
-Generate randomized blind-pair images (keep `blind_key.json` out of critic prompts):
+Generate randomized blind-pair images (keep `blind_key.json` out of critic prompts; never combine `--blind` with `--diff`):
 
 ```bash
 node scripts/side-by-side.mjs \
@@ -126,10 +129,14 @@ node scripts/side-by-side.mjs \
   ref1.png render1.png ref2.png render2.png
 ```
 
-Run objective per-region color, brightness, contrast, and hue checks:
+Run objective color, contrast, hue, optional `--spatial` SSIM/PSNR (`"recreate closely"` only), and `--prev` pre-critic regression gating (use `--fail-on-regression` for exit code `2` on regression):
 
 ```bash
-node scripts/color-check.mjs ref1.png render1.png ref2.png render2.png
+# Baseline (Round 0)
+node scripts/color-check.mjs --spatial --out-json cook/compare/r00/color.json ref1.png r00_1.png
+
+# Round N regression gate against previous round
+node scripts/color-check.mjs --spatial --prev cook/compare/r00/color.json --out-json cook/compare/r01/color.json --fail-on-regression ref1.png r01_1.png
 ```
 
 ## Made with this
