@@ -138,7 +138,7 @@ Use `--json` for structured stdout or `--grid 6` for finer regional granularity.
     --aspect auto \
     cook/refs/R01.png cook/stills/rNN/S01.png ...
   ```
-- **SSIM & PSNR convergence (`scripts/color-check.mjs --spatial`):** computes `ffmpeg` lossless planar-RGB SSIM (`0.0000` to `1.0000`) and PSNR (`dB`, or `identical: true` when `inf`) per shot, tracking an objective spatial convergence curve across rounds and tripping the `--prev` regression gate if SSIM drops by `>= 0.015` (configurable via `--reg-ssim`).
+- **SSIM & PSNR convergence (`scripts/color-check.mjs --spatial`):** computes `ffmpeg` lossless planar-RGB SSIM (`-1.0000` to `1.0000`) and PSNR (`dB`, or `identical: true` when `inf`) per shot, tracking an objective spatial convergence curve across rounds and tripping the `--prev` regression gate if SSIM drops by `>= 0.015` (configurable via `--reg-ssim`).
 
 Also measure every round where applicable:
 - Realtime frame time (ms / FPS) and memory.

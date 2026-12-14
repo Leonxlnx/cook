@@ -42,7 +42,7 @@ All run state lives in `cook/` at the project root. These files are your memory 
 
 ## Start or resume
 
-- `cook/BRIEF.md` exists and the run is not shipped: you are resuming. Read `BRIEF.md`, `SHOTS.md`, and the last two `ROUNDS.md` entries, then start the next round (if `r00` is logged, start at Round 1; otherwise resume step 6). Do not re-ask, restart, or rebuild what works.
+- `cook/BRIEF.md` exists and the run is not shipped: you are resuming. Read `BRIEF.md`, `SHOTS.md`, and the last two `ROUNDS.md` entries, then continue cleanly (if no rounds are logged yet, start at step 6 / Round 0; if `Round 00` is the latest entry, start at Round 1; otherwise continue with Round `N+1`). Do not re-ask, restart, or rebuild what works.
 - After every context compaction (e.g., `/compact`), do the same before your next action.
 - `cook/` holds a shipped run: move it to `cook-archive/<date>/` and start at step 1.
 - No `cook/` folder: start at step 1.
@@ -96,8 +96,8 @@ Before Round 1, run **Round 0 (Greybox & Pipeline Calibration)** (under 15 minut
 Bundled harness commands (Node 18+ and `ffmpeg`/`ffprobe` on PATH):
 - Per-shot comparisons + 1:1 detail crops (preferred for Gemini & vision models to avoid downsampling fine detail); add `--diff cook/compare/rNN/diff` **only** when `BRIEF.md` says `"recreate closely"`:
   `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/rNN --crops cook/compare/rNN/crops [--diff cook/compare/rNN/diff] --out cook/compare/rNN/overview.jpg --aspect auto cook/refs/R01.png cook/stills/rNN/S01.png ...`
-- Objective color/contrast check + **Pre-Critic Regression Gate** (add `--spatial` **only** when `BRIEF.md` says `"recreate closely"`):
-  `node <skill>/scripts/color-check.mjs [--spatial] --prev cook/compare/r(N-1)/color.json --out-json cook/compare/rNN/color.json cook/refs/R01.png cook/stills/rNN/S01.png ...`
+- Objective color/contrast check + **Pre-Critic Regression Gate** (add `--spatial` **only** when `BRIEF.md` says `"recreate closely"`; omit `--prev` on your first logged round if Round 0 was skipped):
+  `node <skill>/scripts/color-check.mjs [--spatial] [--prev cook/compare/r(N-1)/color.json] --out-json cook/compare/rNN/color.json cook/refs/R01.png cook/stills/rNN/S01.png ...`
 - Blind-pair check (keep `--key` out of critic prompts; never combine `--blind` with `--diff`):
   `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/rNN/blind --blind --key cook/compare/rNN/blind_key.json cook/refs/R01.png cook/stills/rNN/S01.png ...`
 
@@ -106,7 +106,7 @@ Each round:
 2. **Build:** fix in depth. Split independent modules across parallel subagents with strictly disjoint file ownership (Wave 1) and serialized integration (Wave 2). Keep the build runnable.
 3. **Render:** stills from fixed shot presets matching reference aspect ratio; for motion, short clips + contact sheets.
 4. **Compare:** generate per-shot side-by-side images and detail crops (plus `--diff` heatmaps only for `"recreate closely"` runs, and blind pairs at milestone rounds).
-5. **Measure & Regression Gate:** run `scripts/color-check.mjs` with `--prev` and `--out-json` (plus `--spatial` only for `"recreate closely"`), frame time, and seconds per rendered frame. If `REGRESSION GATE: FAILED`, fix or revert the regressed shot/pipeline before spending critic subagents (unless deliberately accepting a temporary shift during a structural rewrite, logged under Decisions).
+5. **Measure & Regression Gate:** run `scripts/color-check.mjs` with `--out-json` (plus `--prev` whenever a prior `color.json` baseline exists, omitting `--prev` only on Round 1 when Round 0 was skipped; add `--spatial` only for `"recreate closely"`), frame time, and seconds per rendered frame. If `REGRESSION GATE: FAILED`, fix or revert the regressed shot/pipeline before spending critic subagents (unless deliberately accepting a temporary shift during a structural rewrite, logged under Decisions).
 6. **Critique:** launch at least 2 fresh-context critics (no history, no code, no brief, no self-score) using **evidence-first prompts** (list concrete defects before assigning scores). Pass per-shot images + crops (and `_diff` heatmaps on `"recreate closely"` runs), never only a giant stacked strip.
 7. **Log:** append the round to `cook/ROUNDS.md` and commit locally if using git.
 8. **Gate update:** deliver stills and progress note without blocking; keep going.

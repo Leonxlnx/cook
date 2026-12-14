@@ -24,7 +24,7 @@ Build the deterministic harness once before Round 1, then run a fast **Round 0 (
 
 ## Pre-critic regression gate
 
-Every round from Round 1 onward, run `scripts/color-check.mjs` against the previous accepted round's JSON baseline **before** invoking critic subagents:
+Every round once a baseline `color.json` exists (Round 1+ after Round 0, or Round 2+ if Round 0 was skipped for pure static UI; on Round 1 without Round 0, omit `--prev` to write the initial baseline), run `scripts/color-check.mjs` against the previous accepted round's JSON **before** invoking critic subagents:
 
 ```bash
 # Add --spatial ONLY for "recreate closely" runs
