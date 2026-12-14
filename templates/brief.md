@@ -1,41 +1,48 @@
+| Version | Summary |
+| :--- | :--- |
+| `20261214.01` | Dual-harness brief template for Antigravity/Gemini, Claude Code, and Codex with anchored rubric, blind-pair check, and generic hardware/pacing defaults. |
+
 # Cook brief
 
-Copy the block below, fill in the brackets, delete the lines that do not apply, attach your references and send it. It starts with /cook for Claude Code. In Codex, use $cook.
+Copy the block below, fill in the brackets, delete any lines that do not apply, attach your references, and send it.
+- **Antigravity:** send as-is (optional: pair with `/goal` for multi-hour or overnight runs).
+- **Claude Code:** prefix with `/cook`.
+- **Codex CLI:** prefix with `$cook`.
 
-Keep it short. The references carry the look. The text only sets the bar, the rules and the time. Every line steers the agent, so leave out anything you do not mean.
+Keep it short. The references carry the look. The text only sets the bar, the rules, and the time. Every line steers the agent, so delete anything you do not mean.
 
 ```text
-/cook
+Go cook (use the cook skill).
 
 Build [what, in one sentence] in [three.js / WebGL / Remotion / your stack], based on the [N] reference [images / screens / videos] I attached.
 
 Bar
-- The references are the minimum bar. Match them [99.9%] in composition, light, color, materials and detail, also far away.
-- [For video: the references are about 8.5/10. Yours needs at least 9/10.]
-- Colors: not grey, not washed out, not oversaturated.
-- Models rate themselves too high. When I give you my estimate, use mine.
+- The references are the minimum bar. Match them to at least [95/100 anchored (0 P0 defects + blind-pair pass) / 99.9% stretch] in composition, light, color, materials, and detail near and far.
+- [For video: the references are ~8.5/10. Yours needs at least 9/10.]
+- Colors: faithful to the references, not grey, not washed out, not oversaturated.
+- Models rate themselves too high. When I give you my estimate, use mine as the calibration offset.
 
 Rules
-- Zero external assets. Every mesh, texture, shader and effect is generated in code.
-- Sound: [code-made only if it truly holds up, otherwise free licensed music and sound effects, credit the artists].
+- Zero external assets. Every mesh, texture, shader, and effect is generated in code.
+- Sound: [code-made only if it truly holds up, otherwise free licensed music and SFX with credits].
 - Do not use: eyebrow labels, monospace uppercase text, random serif fonts, purple gradients, beige, 01/02/03 counters, glowing orbs, shockwave rings, decorative particles, em dashes, [your own bans].
-- My GPU is [weak, for example an integrated Radeon 780M]. Keep it efficient and get the quality from offline rendering.
+- Hardware: [auto-detect local GPU / specify GPU]. Keep realtime efficient and get final quality from deterministic offline rendering when needed.
 - Work only inside this project folder.
 
-Time
-- This takes at least [8h]. If you are done after [2h], something is wrong. [Small job instead: hard cap of 1.5h.]
-- Usage: I have a [5h] limit window. Use about 99% of each window, never 100%.
-- Depth over breadth: make one thing exceptional before you expand.
+Time & Pacing
+- This takes at least [8h]. If you think you are done after [2h], look harder at 1:1 crops and far distance. [Small job instead: hard cap of 1.5h.]
+- Pacing: [keep parallel subagents bounded and checkpoint every round / or: I have a 5h limit window, use ~99% never 100%].
+- Depth over breadth: make one shot or scene exceptional before expanding.
 
 Process
-- Work in rounds: render stills at the reference shots, compare them side by side with the references, let subagents with zero context rate them, fix the weakest part, repeat.
-- Send me stills after every round without pausing. Do not render the final [video] before I approve.
+- Work in rounds: render stills at fixed reference camera presets, build per-shot comparisons + 1:1 detail crops, run scripts/color-check.mjs, let fresh zero-context critics list defects BEFORE scoring, fix the weakest part (or root pipeline cause if two rounds stall), repeat.
+- Share stills after every round without pausing. Do not start the final [video] render before I approve the stills.
 
 Deliverable
-- [About 1 minute] video, [1080p 30fps], impressive first frame, best scene first, a new place every 6 to 7 seconds, no text on screen.
-- [Public repo with README, credits, the prompt and honest numbers. / Keep everything local.]
+- [About 1 minute] video, [1080p 30fps], impressive first frame (thumbnail), best scene first, a new place every 6 to 7 seconds, no text on screen.
+- [Public repo with README, credits, cleaned prompt, honest numbers, and privacy scan. / Keep everything local.]
 
-If you have questions, ask now. Otherwise do not ask again and do not stop until it is done. Go cook.
+If you have questions, ask now in one message with defaults. After that, do not ask again and do not stop until it is done. Go cook.
 ```
 
 ## Short version
@@ -43,17 +50,17 @@ If you have questions, ask now. Otherwise do not ask again and do not stop until
 The skill fills in the defaults for everything you leave out.
 
 ```text
-/cook
-Recreate the [N] attached references in [three.js], code only, no assets. Match them [99.9%].
-At least [8h]. Stills after every round, no final render before I approve.
-Questions now, then go cook.
+Go cook: recreate the [N] attached references in [three.js], code only, no external assets.
+Bar: [95/100 anchored + blind-pair pass / 99.9%]. At least [8h].
+Stills after every round, no final render before I approve.
+Ask open questions once with defaults, then go cook.
 ```
 
 ## Tips
 
-- 3D worlds: generate the references first with an image model (for example GPT Image), 9 to 12 images. Then the agent builds exactly that, in code.
-- UI: save real product screens (for example from Mobbin) and attach them as the bar.
-- Motion: attach a folder of reference videos. The agent analyzes them frame by frame and takes from all of them without copying one.
-- Feedback mid-run works best with a target: a color, a marked screenshot, a timecode, a distance.
-- If you cannot say what you dislike, ask the agent how it built that part. Then you have the words.
-- A dictated prompt is fine. The agent cleans it up into `cook/BRIEF.md` without changing what you asked for.
+- **3D worlds:** generate 6 to 12 reference images first (in Antigravity, ask the agent to generate candidates via `image-generator` / Nano Banana during intake; elsewhere use Imagen or GPT Image). Then the agent builds that exact look in code.
+- **UI:** attach real product screens (e.g., from Mobbin) at fixed viewport sizes as the bar.
+- **Motion:** attach a folder of reference videos. On Gemini, the agent watches them natively for rhythm/easing/sound and extracts exact frames around cuts.
+- **Mid-run feedback** works best with a concrete target: a color, a marked region, a timecode, or a distance band.
+- If something looks off and you cannot name why, ask the agent how it built that part, so you have the exact words to steer it.
+- A dictated, rough prompt is fine. The agent cleans it up into `cook/BRIEF.md` without altering your intent.

@@ -3,10 +3,11 @@
 Copy this to `cook/ROUNDS.md` at the start of a run. Keep the header current. Add one round entry per round, newest at the bottom. Label every number as measured or eyeballed.
 
 Started: [YYYY-MM-DD HH:MM, timezone]
+Harness / Model: [e.g., Antigravity / Gemini Pro, or Claude Code]
 Time: floor [8h] | cap [none]
-Bar: composition [99.9] | light [99.9] | color [99.9] | materials [99.9] | detail [99.9] | motion [9/10]
+Bar: composition [95] | light [95] | color [95] | materials [95] | detail [95] | motion [9/10] | P0 defects [0] | blind-pair [pass]
 Calibration offset: [none yet] (from [user estimate, date])
-Usage: [5h window], about 20% per hour, never 100%
+Pacing / Usage: [concurrency cap & per-round checkpoint / or quota window]
 Gate: stills approved [no] | final render [not started]
 Best so far: round [N], `cook/stills/r[NN]/`, [commit or snapshot]
 
@@ -25,36 +26,40 @@ Exact words. Close an item only when a still or clip proves it.
 ## Round [NN]
 
 Time: [start] to [end] | total elapsed [h]
-Usage: [% of window at the end of the round, or "not readable"]
-Focus: [shot and dimension], because [user feedback / lowest score / largest gap]
+Pacing / Usage: [parallel builders / critics used; quota % if applicable or "n/a"]
+Focus: [shot and dimension], because [user feedback / P0 defect / lowest score / stagnation root-cause]
 
 Changes:
 - [what changed, where]
 
-Stills: `cook/stills/r[NN]/` | Side by side: `cook/compare/r[NN]/`
+Stills: `cook/stills/r[NN]/`
+Compare: `cook/compare/r[NN]/` (per-shot) | `cook/compare/r[NN]/crops/` (1:1 crops) | `cook/compare/r[NN]/overview.jpg`
 
-Scores, eyeballed: critic median after calibration ([n] critics, [models or "same model"])
+Scores, eyeballed: critic median after calibration ([n] fresh critics, [models], evidence-first)
 
-| Shot | Comp | Light | Color | Materials | Detail | Motion | vs last round |
-|---|---|---|---|---|---|---|---|
-| S01 | | | | | | | |
-| S02 | | | | | | | |
+| Shot | Comp | Light | Color | Materials | Detail | Motion | P0 count | vs last round |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| S01 | | | | | | | | |
+| S02 | | | | | | | | |
 
 Raw critic medians before calibration: [ ]
+Blind-pair check (when run): [X/Y fooled | not run this round] (key: `cook/compare/r[NN]/blind_key.json`)
 Own score (logged, never decides): [ ]
 
 Measured (command and result):
-- [color check S01: saturation delta [+/-0.00], brightness delta [+/-0.00]]
+- [color-check S01: sat delta [+/-0.000], val delta [+/-0.000], contrast [+/-0.000], flags [OK / TOO_GREY], worst [rXcY]]
 - [render: [N] s per frame at [resolution], [N] sub-frames]
+- [audio (if applicable): max_volume [dB], mean_volume [dB], reviewed by ear [yes/no]]
 
 Not checked this round:
 - [what, and why]
 
-Top gaps from critics:
-1. [shot, region, what is wrong, what to change]
+Top defects from critics (evidence-first):
+1. [P0/P1/P2] [shot, region, what is wrong, exact fix]
 2. [ ]
 3. [ ]
 
-Progress note sent: [time]
-Stop check: bar [no] | floor [no] | stills approved [no] | final checked [no] -> [next round / ship / stop at cap]
+Progress note / Artifact updated: [time] (gallery: `cook_gallery.md` or chat)
+Compaction needed? [yes/no; compact every 4-6 rounds]
+Stop check: bar [no] | 0 P0 [no] | blind [n/a] | floor [no] | stills approved [no] | final checked [no] -> [next round / ship / stop at cap]
 Next focus: [ ]
