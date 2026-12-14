@@ -1,104 +1,121 @@
-# Target and bar
+| Version | Summary |
+| :--- | :--- |
+| `20261214.01` | Add anchored 0-100 rubric, native multimodal video/audio analysis, runnable `scripts/color-check.mjs`, and automated `--blind` pair testing. |
+
+# Target and Bar
 
 ## References are the minimum bar
 
-Every reference is the floor the work has to reach, not loose inspiration. If a frame would not hold up next to them, it is not done. Study every reference at full size before writing code, and use them as the shot list.
+Every reference is the floor the work must reach, not loose inspiration. If a frame does not hold up side by side against the reference, it is not done. Study every reference at full size before writing code, and turn them into the shot list.
 
-One image tells the model the light, the colors, the composition, the materials and the mood at once. Words cannot carry that as well. That is why the text of a brief can stay short.
+One image carries light, color, composition, materials, and mood at once. Words cannot carry that as well, which is why the brief stays short.
 
 ## Kinds of references
 
-- 3D worlds and environments: target images generated with an image model (for example GPT Image). Large builds made this way used 9 to 12 references: Athenaion 9, Shanshui and the golden temple 10, the alpine lake 10 to 12.
-- Same quality, own style: the brief may ask for the mood and quality of the references in an own art style. Then match light, color and detail density, not the layout.
-- UI: real product screens, for example from Mobbin. They set the bar for layout, typography, spacing and density.
-- Motion and launch videos: reference videos, analyzed frame by frame (below).
+- **3D worlds and environments:** 6 to 12 target images generated with an image model (in Antigravity, use the `image-generator` subagent / Nano Banana; elsewhere, Imagen, GPT Image, etc.). Large builds often use 9 to 12 references.
+- **Same quality, own style:** when the brief asks for the mood and craft of the references in an original art style, match light, color harmony, material richness, and detail density rather than exact layout.
+- **UI:** real product screens (e.g., from Mobbin or live apps) setting the bar for layout, typography, spacing, hierarchy, and density.
+- **Motion and launch videos:** reference videos analyzed holistically and frame by frame (below).
 
-Name images R01, R02 and videos V01, V02 in `cook/refs/`.
+Store references in `cook/refs/` with stable names: `R01`, `R02` for images; `V01`, `V02` for videos.
 
 ## The shot list
 
 `cook/SHOTS.md` has one row per reference image:
 
 | Shot | Ref | Shows | Camera | Take from it | Watch for |
-|---|---|---|---|---|---|
+| :--- | :--- | :--- | :--- | :--- | :--- |
 | S01 | R01 | [temple on a cliff at dusk] | [low, 28mm, looking west, sun behind] | [warm rim light, haze layers, marble tone] | [far olive trees need detail] |
 
-- Give every shot a fixed camera preset in code (position, target, field of view, time of day), so every round renders the identical framing.
-- Render comparison stills at the aspect ratio of the reference.
-- Write down what to take from each reference. One reference can lead on light and be ignored on layout.
-- For UI, a shot is one screen state at a fixed viewport size.
+- Give every shot a fixed camera preset in code (position, target, FOV, time of day) so every round renders the exact same framing.
+- Render comparison stills at the aspect ratio of each reference (use `--aspect auto` in `scripts/side-by-side.mjs` when shots vary, e.g., desktop + mobile UI).
+- Note explicitly what to take from each reference (one reference can lead on lighting while another leads on layout).
+- For UI, a shot is one screen state at a fixed viewport size and DPI scale.
 
-## Motion references, frame by frame
+## Motion references: native watch + frame-by-frame
 
-"All the text moves like this" is about 1% of what a reference video holds. Extract all the small things.
+"All the text moves like this" captures ~1% of what a reference video actually does. Extract the full craft:
 
-1. Extract frames:
-   `ffmpeg -i cook/refs/V01.mp4 -vf fps=10 cook/refs/V01/f_%04d.png`
-   Around cuts and transitions, extract every frame of that range by adding `-ss` and `-to` and dropping the fps filter.
-2. Make contact sheets to see the rhythm:
-   `ffmpeg -i cook/refs/V01.mp4 -vf "fps=2,scale=480:-1,tile=6x5" cook/refs/V01_sheet_%02d.png`
-3. Write `cook/MOTION.md` with one line per effect: reference, timecode, what moves, how (easing, duration, direction), why it works.
-4. Choose from the list: a core of about 20 strong effects plus 50 to 80 small ones, without overloading the piece. Take from many references. Never copy one element 1:1 or in an obvious way.
-5. Never name the source clips in public files.
+1. **Watch directly when natively multimodal (Gemini via `read_file`):** inspect `cook/refs/V01.mp4` directly first to feel the pacing, easing curves, camera inertia, sound sync, and emotional beats.
+2. **Extract exact frames around cuts and complex motion:**
+   ```bash
+   ffmpeg -i cook/refs/V01.mp4 -vf fps=10 cook/refs/V01/f_%04d.png
+   ```
+   Around cuts and transitions, extract every frame in that window with `-ss <start> -to <end>` and drop the `fps` filter.
+3. **Make contact sheets for rhythm:**
+   ```bash
+   ffmpeg -i cook/refs/V01.mp4 -vf "fps=2,scale=480:-1,tile=6x5" cook/refs/V01_sheet_%02d.png
+   ```
+4. **Write `cook/MOTION.md`** with one row per effect: reference, timecode, what moves, how (easing, duration, direction, overlap), and why it works.
+5. **Select deliberately:** build a core of ~15–20 strong signature moves plus ~40–80 micro-details without cluttering the piece. Synthesize across references; never copy one element 1:1.
+6. Never name third-party source clips in public files.
 
 ## The rubric
 
-Score every shot on every dimension. Stills: 0 to 100 as similarity to the reference. Video and motion: 1 to 10.
+Score every shot on every dimension separately so the weakest dimension cannot hide behind an average. Stills use `0–100`; video/motion uses `1–10`.
 
 | Dimension | Checks | Typical failure |
-|---|---|---|
+| :--- | :--- | :--- |
 | Composition | framing, scale, horizon, focal point, layout | subject too small, empty foreground, wrong lens |
-| Light | direction, softness, shadows, atmosphere, time of day | flat light, no haze, hard shadows |
-| Color | hue, saturation and brightness per region | grey and washed out, or oversaturated |
-| Materials | how water, stone, foliage, metal and skin take light | plastic look, flat water |
-| Detail density | near and far, variety, no visible repetition | bare trees in the distance, copy-pasted rocks |
-| Motion | timing, easing, transitions, camera moves | linear moves, cheap transitions, jitter |
+| Light | direction, softness, shadows, atmosphere, time of day | flat light, missing haze, harsh CG shadows |
+| Color | hue, saturation, brightness, contrast per region | grey/washed out, or oversaturated |
+| Materials | how water, stone, foliage, metal, glass, skin take light | plastic sheen, flat water, tiled textures |
+| Detail density | near and far, variety, zero visible repetition | bare distant trees, copy-pasted rocks, dead background |
+| Motion | timing, easing, transitions, camera moves | linear moves, cheap pops, frame jitter |
 
-For UI, map them: composition to layout and spacing, materials to typography and components, motion to interaction and transitions. Write the mapped list into BRIEF.md.
+For UI, map dimensions explicitly in `BRIEF.md`: Composition → layout & spacing; Materials → typography, surfaces & component fidelity; Motion → interaction states & transitions.
 
-## Stretch targets
+### Anchored 0–100 bands (recommended for Gemini & dual-harness)
 
-99.9% is probably not reachable. That is the point: the number tells the model the job is not done when it first works. For video, state what the references score (about 8.5/10) and set the target above it (9/10 or more). Use one number per dimension, not one overall number, so the weakest dimension cannot hide behind the others.
+Models drift upward without concrete behavioral anchors. Every critic must tie scores to these bands:
 
-## Calibration
+| Score | Behavioral meaning | Defect gate |
+| :--- | :--- | :--- |
+| `< 70` | Clearly synthetic, wrong mood/lighting, major missing elements, or wrong framing. | Multiple P0 defects |
+| `70–84` | Recognizable match in layout/subject, but immediately identifiable as code/WIP (flat color, grey haze, sparse far detail, plastic materials). | 1+ P0 defects or major P1 defects |
+| `85–91` | Strong visual quality; holds together at thumbnail scale, but side-by-side or 1:1 crops reveal clear gaps in light, foliage/materials, or far detail. | 0 P0 defects; clear P1 defects remain |
+| `92–94` | Very close match; only minor polish gaps visible on careful crop inspection. | 0 P0 defects; only minor P1/P2 defects |
+| `95–97` | **Default bar.** Holds up directly beside the reference at full size and in 1:1 detail crops; passes blind-pair testing. | 0 P0, 0 major P1 defects |
+| `98–100` | Virtually indistinguishable even on close inspection (reserve 100 for exact match). | None |
 
-- Models rate their own work too high, and critics share some of that bias.
-- The user's estimate is the truth. If you said 90% and the user says 60 to 70%, log an offset of about minus 25 and subtract it from the critic medians until the user gives a new estimate. Report calibrated numbers to the user.
-- For video, let one critic also rate a reference blind on the same scale. If your render scores above the reference while the user says it is worse, the critics are inflated: raise the target.
-- Blind pair test: show a critic the reference and the render without labels and ask which one was made in code and why. A confident, correct answer names your next focus.
+- **Stretch targets (`99.9%`):** If the user asks for `99.9%`, honor it in `BRIEF.md` as a stretch ceiling to prevent early stopping, while still applying the anchored defect gates (`0 P0`, blind-pair pass) so critics do not collapse into an uninformative `94–96` band.
+- **Video targets:** Anchor the references at `~8.5/10` and target `≥ 9.0/10`.
 
-## Measured and eyeballed
+## Calibration & blind-pair testing
 
-Measured means a command produced the number in this round. Eyeballed means a person or a model judged it. Label every number in ROUNDS.md as one or the other. A similarity percentage is eyeballed unless a command computed it.
+- **User estimate is ground truth.** If critics say `90` and the user says `60–70%`, log a calibration offset of `-25` in `BRIEF.md` and `ROUNDS.md` and subtract it from critic medians until the user provides a new estimate. Always report calibrated medians alongside raw medians.
+- **Blind reference check (video):** Let one critic score a reference clip blind on the same `1–10` scale. If your render scores above the reference while looking worse, critics are inflated; tighten the rubric or raise the target.
+- **Automated blind-pair test (stills):** Generate randomly swapped pairs with `scripts/side-by-side.mjs --blind`:
+  ```bash
+  node <skill>/scripts/side-by-side.mjs \
+    --per-shot cook/compare/rNN/blind \
+    --crops cook/compare/rNN/blind_crops \
+    --blind --key cook/compare/rNN/blind_key.json \
+    --aspect auto \
+    cook/refs/R01.png cook/stills/rNN/S01.png ...
+  ```
+  Send *only* the image paths (never `blind_key.json`!) to a fresh critic and ask which side was generated in code and why. A confident, correct pick immediately pinpoints your highest-leverage defect.
 
-Worth measuring:
-- Color per region: mean saturation and brightness on a grid, reference against render. This catches "too grey" before the user has to say it.
-- Frame time in realtime, seconds per frame in offline rendering, memory.
-- The final file: resolution, fps, duration, audio stream (see `ship.md`).
+## Measured vs. eyeballed
 
-Color check with Python, Pillow and NumPy. Both images need the same aspect ratio. Change the resize size if it is not 16:9.
+- **Measured:** produced by a command executed in this round.
+- **Eyeballed:** judged by a critic or human.
 
-```python
-# usage: python color_check.py reference.png render.png
-import sys
-import numpy as np
-from PIL import Image
+Label every number in `ROUNDS.md` as one or the other. Never report a critic similarity score as measured.
 
-def cells(path, grid=4):
-    img = Image.open(path).convert("RGB").resize((256, 144)).convert("HSV")
-    hsv = np.asarray(img).astype(float) / 255.0
-    h, w = hsv.shape[:2]
-    out = []
-    for y in range(grid):
-        for x in range(grid):
-            c = hsv[y * h // grid:(y + 1) * h // grid, x * w // grid:(x + 1) * w // grid]
-            out.append((c[..., 1].mean(), c[..., 2].mean()))
-    return np.array(out)
+### Objective color & contrast check (`scripts/color-check.mjs`)
 
-d = cells(sys.argv[2]) - cells(sys.argv[1])
-for name, col in (("saturation", 0), ("brightness", 1)):
-    worst = d[np.abs(d[:, col]).argmax(), col]
-    print(f"{name}: mean delta {d[:, col].mean():+.3f}, worst cell {worst:+.3f}")
+Run the bundled aspect-preserving color check every round (requires only Node 18+ and `ffmpeg`/`ffprobe`, zero Python dependencies):
+
+```bash
+node <skill>/scripts/color-check.mjs \
+  cook/refs/R01.png cook/stills/rNN/S01.png \
+  cook/refs/R02.png cook/stills/rNN/S02.png
 ```
 
-A negative saturation delta means the render is greyer than the reference.
+Use `--json` for structured logs or `--grid 6` for finer regional granularity. It measures per-cell HSV saturation delta, brightness delta, luma contrast delta, and saturation-weighted hue shift, flagging `TOO_GREY`, `OVERSATURATED`, `TOO_DARK`, `TOO_BRIGHT`, and `LOW_CONTRAST` along with the exact worst grid cell (e.g., `r1c2 (top-center)`). A negative saturation delta means the render is greyer than the reference.
+
+Also measure every round where applicable:
+- Realtime frame time (ms / FPS) and memory.
+- Offline seconds per frame at target resolution and sub-frame count.
+- Final file stream/duration/loudness verification (see [references/ship.md](./ship.md)).

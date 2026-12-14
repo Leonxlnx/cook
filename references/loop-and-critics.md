@@ -1,109 +1,147 @@
-# Loop and critics
+| Version | Summary |
+| :--- | :--- |
+| `20261214.01` | Add evidence-first critic prompts, per-shot/crop vision workflow, blind-pair prompt, Wave 1/2 parallel builder isolation, stagnation circuit breaker, and dual-harness pacing/reporting. |
 
-## The harness, before round 1
+# Loop and Critics
 
-Build these once so every round is cheap to check:
-- a camera preset per shot from `cook/SHOTS.md`
-- a still renderer that writes `cook/stills/rNN/S01.png` and so on, using the offline quality path
-- a side-by-side script: reference left, render right, same height
-- the color check from `target-and-bar.md`
-- for video: a contact sheet renderer and a short clip renderer
+## The harness (build before Round 1)
+
+Build these once so every round is cheap, deterministic, and repeatable:
+- A fixed camera preset per shot from `cook/SHOTS.md` (or fixed viewport + state script for UI).
+- A still renderer writing `cook/stills/rNN/S01.png`, `S02.png`, … using the offline/full-quality path.
+- Comparison command using `scripts/side-by-side.mjs` (`--per-shot`, `--crops`, and optional `--out overview.jpg`).
+- Objective color/contrast check using `scripts/color-check.mjs`.
+- For video: a short clip renderer (3–5s at target fps) and contact sheet generator.
 
 ## Choosing the focus
 
-In this order:
-1. Open items in the user feedback inbox.
-2. Any shot with a dimension far below the bar.
-3. The dimension with the largest total gap across all shots.
-4. Far distance and detail density, which are easy to forget.
+Prioritize in this exact order:
+1. Open items in the `User feedback inbox` in `cook/ROUNDS.md`.
+2. Any `P0` defect or shot far below the bar.
+3. The dimension with the largest total gap across shots (or objective `color-check.mjs` flags such as `TOO_GREY` / `LOW_CONTRAST`).
+4. Far distance, horizon atmosphere, and detail density (the easiest things to miss at overview scale).
 
-Depth over breadth. Keep refining the same shot, scene or house until it looks exceptional before expanding. A small exceptional level beats a large mediocre one. Once all parts exist, the remaining time goes into refinement and polish, not into stopping.
+**Depth over breadth:** Make one shot, scene, or component genuinely match the reference before expanding. A small exceptional world beats a large mediocre one.
 
-A big focus can be split the /unlazy way (the Depth Tree): subtasks, then their subtasks, and every leaf gets the effort the whole task would normally get. Optional.
+**Stagnation circuit breaker (root-cause over knob-tweaking):** If two consecutive rounds move the targeted dimension by `< 2` calibrated points (or regress), stop tweaking surface constants. Step back, inspect the pipeline architecture (color space, tone mapping, lighting model, material BRDF, LOD/geometry generation), and fix the root architectural cause.
 
-A sensible round length is 30 to 90 minutes: long enough for a real change, short enough that the user sees progress when they check in.
+A sensible round length is 30 to 90 minutes: substantial enough to visibly move scores, short enough that progress updates stay fresh.
 
-## Parallel subagents
+## Parallel subagents (zero-collision waves)
 
-- Use them for independent parts (separate scenes, terrain, trees, water, sky, shaders) and for critics. The Athenaion run used 55 subagents, up to 12 in parallel.
-- Give each builder the brief, the shots it owns, the files it may change and its done condition. You stay the owner: you integrate, decide and keep the ledger.
-- Big builds can use roles: owner, performance monitor, tester, independent reviewer, and an inbox file for user feedback. The reviewer only rates work it did not build.
+Split independent work across parallel subagents (separate scenes, terrain, foliage, water, sky, shaders, UI views, or critics), but enforce strict write boundaries so parallel agents never clobber each other:
+- **Wave 1 (parallel, disjoint):** Give each builder the brief, the shots it owns, the **exact files it may edit**, any frozen shared interfaces, and its done condition. In Antigravity, use `invoke_subagent` with `Workspace: "share"` or `"branch"` for independent builders.
+- **Wave 2 (serial integration):** The coordinator integrates changes, wires shared files, verifies the build runs cleanly, and runs the render/comparison harness.
+- **Never end a round on a broken build.** If a round regresses scores or breaks rendering, fix or revert to `Best so far` before moving on, and log why in `ROUNDS.md`.
 
 ## Critics
 
-- Fresh context: a new subagent with no history, no code, no brief and not your score. Do not tell it who built the work, how long it took or what you think of it.
-- Input: the side-by-side images and the rubric with the bar. For video, contact sheets or the clip, with timecodes.
-- At least two critics per round, three or more for big builds. A different model as one of them helps.
-- Take the median per dimension. If critics differ by more than 10 points (or 1.0 on a 10-point scale), add another critic.
-- Apply the calibration offset. Log raw and calibrated numbers.
-- Without subagents, use a fresh session that gets only the images and the rubric. If that is not possible either, score it yourself and mark it "self-scored" in the ledger.
+- **Fresh context:** A brand-new read-only subagent with zero prior history, no code, no brief, and no self-score. Do not tell it who built the render, how long it took, or what changed. (In Antigravity, define a read-only `cook-critic` via `define_subagent` and invoke fresh instances on `Model: "inherit"` or `"pro"`.)
+- **Resolution hygiene (critical for Gemini & vision models):** Pass **per-shot** comparison images (`cook/compare/rNN/S01.jpg`, …) and **1:1 detail crop sheets** (`cook/compare/rNN/crops/S01_crops.jpg`, …). Do **not** pass only a giant vertically stacked strip where fine detail gets downsampled away.
+- **At least two critics per round** (three for large builds or milestone rounds; a second model family as one critic helps when available).
+- **Aggregation:** Take the median per dimension. If critics diverge by `> 10` points (or `> 1.0` on a 10-point scale), add a third critic and note the spread.
+- **Calibration:** Apply the user calibration offset from `BRIEF.md`. Log both raw and calibrated medians.
+- **Fallback:** Without subagents, run a fresh session with only the images and rubric. If impossible, self-score and label it `"self-scored"` in `ROUNDS.md` (never let self-scores pass the Stop check).
 
-Prompt for stills:
+### Evidence-first critic prompt (stills)
+
+Always require concrete defects **before** scores to prevent upward anchoring:
 
 ```text
-You are a strict art director seeing this work for the first time.
-Each image shows a reference on the left and a render on the right.
-For each image, score how close the right side is to the left side, 0 to 100, on:
-composition, light, color, materials, detail density (near and far).
-100 means a viewer could not tell which one is the reference. The bar is [99].
-Then list the 3 biggest gaps per image: where (region), what is wrong, what to change.
-End with the single weakest area across all images.
-Format:
-S01: composition NN, light NN, color NN, materials NN, detail NN
-S01 gaps: 1) ... 2) ... 3) ...
-Weakest: ...
+You are an uncompromising art director seeing this work for the first time.
+Inspect every attached comparison image and its 3-band detail crop sheet (horizon, center, foreground).
+Each pair shows the reference on the left and the render on the right.
+
+Use these anchored bands (0-100):
+- <70: clearly synthetic, wrong light/mood, or missing major elements (multiple P0 defects)
+- 70-84: recognizable layout, but immediately reads as code/WIP (1+ P0 or major P1 defects)
+- 85-91: solid at overview scale, but side-by-side/crops show clear light, material, or far-detail gaps (0 P0, clear P1)
+- 92-94: very close; only minor polish gaps on close crop inspection
+- 95-97: holds up side-by-side at full size and 1:1 crops; passes blind test (bar: [95])
+- 98-100: virtually indistinguishable
+
+IMPORTANT: For each shot, list concrete visual defects FIRST, then derive scores strictly from those defects.
+
+Format per shot:
+S01 defects:
+- [P0/P1/P2] [region: sky/horizon/center/foreground/left/right]: [what is wrong vs reference] -> [exact change needed]
+(list at least 3 concrete gaps; if none are P0, state "P0: none")
+S01 scores: composition NN, light NN, color NN, materials NN, detail NN
+
+End with:
+Weakest single area across all shots: [shot, region, dimension, why]
 ```
 
-Prompt for video:
+### Blind-pair critic prompt (milestone / pre-gate check)
+
+Generate pairs with `scripts/side-by-side.mjs --blind --key cook/compare/rNN/blind_key.json`. Pass **only** the blind image paths and blind crop paths (never the key file):
 
 ```text
-You are a strict film editor seeing this video for the first time.
-Rate it from 1 to 10. Strong reference films in this style rate about [8.5].
-Score separately: first frame, composition, light, color, motion and transitions, pacing,
-and sound (write "not reviewed" if you cannot hear it).
-List the 5 weakest moments with timecodes, what is wrong and what to change.
+You are a strict visual forensics art director.
+For each image pair (and its matching 3-band detail crop sheet), one side is the reference and the other was rendered in code. Left/right order is randomized per shot.
+
+For each shot:
+1. State which side (LEFT or RIGHT) was rendered in code, and your confidence (low / medium / high).
+2. Cite the exact 2-3 visual tells (region + artifact: e.g., horizon foliage density, shadow softness, specular highlight, color cast, aliasing) that gave it away.
+3. If you genuinely cannot tell, say "INDISTINGUISHABLE" and explain why.
+```
+
+Compare answers against `blind_key.json` afterward and log the fool rate in `ROUNDS.md`.
+
+### Evidence-first critic prompt (video + audio)
+
+On natively multimodal models (Gemini via `read_file`), pass the rendered clip directly *and* contact sheets. On image-only harnesses, pass contact sheets + frame grabs and mark audio `"not reviewed"`:
+
+```text
+You are a strict film editor and sound designer seeing this clip for the first time.
+Strong reference films in this style rate ~[8.5]/10; the target is [9.0]/10.
+
+IMPORTANT: List the 5 weakest moments FIRST (with exact timecodes, what fails visually or audibly, and what to change), then derive scores from your findings.
+
+Format:
+Weakest moments:
+1) [MM:SS-MM:SS] [visual/motion/audio]: [what is wrong] -> [exact change]
+...
+Scores (1-10): first frame N.N, composition N.N, light N.N, color N.N, motion/transitions N.N, pacing N.N, sound [N.N or "not reviewed" if no audio input]
 ```
 
 ## User feedback
 
-- Log the user's exact words in the inbox in ROUNDS.md and handle them before critic items.
-- Good feedback has a target: a color ("the sky way bluer, the grass greener and sometimes slightly yellow"), a place (a marked screenshot), a timecode ("seconds 18 to 38"), a distance ("the trees in the distance look undetailed in half-wide shots"). Turn each into a checklist item and close it only with a still or clip that proves the fix.
-- If the user says something is off but cannot name it, describe in plain words how you built that part, so they can point at what they dislike.
-- "Too grey" is the most common feedback on 3D builds. Run the color check every round so the user does not have to say it.
-- A user estimate ("you are at 60 to 70%") updates the calibration offset.
+- Log the user's exact words in `User feedback inbox` in `cook/ROUNDS.md` and address them before critic items.
+- Turn concrete feedback (color target, marked region, timecode, distance) into checklist items closed only with a still or clip proving the fix.
+- If the user senses something is off without naming it, briefly explain in plain language how you built that part so they can point to what feels wrong.
+- `"Too grey"` is the #1 3D failure. Run `scripts/color-check.mjs` every round so you catch it before the user does.
+- Any user percentage estimate immediately updates the calibration offset.
 
-## Progress note
+## Progress note (non-blocking)
 
-After every round, without pausing:
+Send after every round without pausing:
 
 ```text
-Round 7, 11.5h in (floor 8h). Stills: cook/stills/r07/  Side by side: cook/compare/r07/
+Round 7, 11.5h in (floor 8h).
+Stills: cook/stills/r07/ | Compare: cook/compare/r07/ (per-shot + crops)
 Changed: far forest rebuilt with three tree species and per-instance color variation.
-Scores (critic median, calibrated): composition 91, light 88, color 84, materials 86, detail 79.
-Measured: S03 saturation delta -0.06, greyer than the reference.
-Next: color in S03 and S05, then far-distance detail.
+Scores (critic median, calibrated): comp 91, light 88, color 84, materials 86, detail 79 | P0: 0 | blind: 1/3 fooled.
+Measured: S03 sat delta -0.062 [TOO_GREY] worst at r1c3 (top-center); render 1.8s/frame.
+Next: fix S03/S05 sky haze & saturation pipeline, then far-distance silhouette detail.
 ```
 
-Send it with whatever the harness offers: a file-sending tool, inline images, or file paths in a message. Then keep working in the same turn.
+- **In Antigravity:** copy round images into `<appDataDir>/brain/<conversation-id>/cook/rNN/`, update `cook_gallery.md` (with ````carousel```` slides), refresh `update_focus`, and continue immediately.
+- **In Claude Code / Codex:** send the note with inline images or file paths and continue in the same loop.
 
-## Pacing
+## Pacing & context hygiene
 
-Time:
-- The start time is in BRIEF.md. Read the clock at the start and end of each round.
-- With a floor: if the bar looks met before the floor, it was read too low. Look harder: full-size crops, far distance, color per region, the weakest shot.
-- With a cap: plan rounds to end before the cap, with time left for the last log and progress note.
+**Time:**
+- Read the wall clock at the start and end of every round (`BRIEF.md` holds start time).
+- With a floor: if the bar looks met early, scrutinize 1:1 detail crops, far distance, color deltas, and a blind-pair test before accepting it.
+- With a cap: schedule the final round to finish cleanly before the cap with time for ledger logging and summary.
 
-Usage limits:
-- If you can read usage (a status command, a usage tool, or numbers the user gave you), check it at every round boundary.
-- Aim for about 20% of a 5h window per hour and about 99% of the window in total, never 100%. Do not burn everything in 2 hours and then wait 3.
-- Ahead of pace: fewer parallel subagents, more planning, critique and small fixes.
-- Behind pace: more parallel subagents on independent parts.
-- Near the end of a window: finish the current step and write the ledger, so a hard stop never lands in the middle of a change.
+**Quota / concurrency pacing:**
+- **Antigravity / Gemini (or uncapped plans):** Keep parallel subagents bounded (typically 2–4 parallel builders, 2–3 critics) so each round stays coherent and reviewable; commit and update `ROUNDS.md` every round.
+- **Windowed plans (e.g., Claude Max 5h window):** If quota telemetry is available, check at every round boundary; pace at ~20%/hr (~99% per window, never 100%). Ahead of pace → fewer parallel subagents, deeper critique; near window end → finish current step and flush ledger cleanly.
 
-## Long runs
-
-- The ledger is the handoff. You after a compaction, a cloud agent or another model must be able to continue from BRIEF.md, SHOTS.md and ROUNDS.md alone. Write entries a stranger could act on.
-- If the project uses git, commit locally at the end of every round, and keep "Best so far" in the ledger pointing at the best round.
-- If a round lowers a score, fix it or go back to the best round before moving on, and log why.
-- Goal, loop and long-run modes are optional. If one re-prompts you automatically, make its done condition the Stop check in SKILL.md, so it ends when the work is done instead of re-prompting in circles.
-- When the user writes "continue", run the next round. Do not answer with a recap.
+**Long runs & context hygiene:**
+- `cook/BRIEF.md`, `cook/SHOTS.md`, and `cook/ROUNDS.md` are the single source of truth across compactions and model switches.
+- **Prevent visual attention drift:** Do not re-read old round images in the orchestrator thread. Every 4–6 rounds (especially on long Gemini runs), compact context (`/compact`) and reload only `BRIEF.md`, `SHOTS.md`, and the last two `ROUNDS.md` entries.
+- If using git, commit locally at the end of every round and update `Best so far` in `ROUNDS.md`.
+- If the user says `"continue"`, immediately run the next round instead of replying with a recap.
