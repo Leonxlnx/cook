@@ -7,16 +7,19 @@
 //                       Recommended for Gemini and vision critics to avoid downsampling detail.
 //   --crops <dir>       Per-shot 3-band 1:1 detail crop sheets (horizon, center, foreground)
 //                       for inspecting far-distance foliage, materials, and typography.
+//   --diff <dir>        Per-shot spatial difference heatmaps (S01_diff.jpg, ...) overlaid on
+//                       a dimmed reference guide. Use ONLY for "recreate closely" runs with
+//                       locked framing (never for "same quality, own style" or with --blind).
 //   --blind             Randomly swap left/right per shot for true blind-pair testing.
 //                       Prints JSON answer key to stdout (or writes to --key <file>).
 //
 // Options:
-//   --height <px>       Cell height in px (default: 540 for --out, 720 for --per-shot)
+//   --height <px>       Cell height in px (default: 540 for --out, 720 for --per-shot/--diff)
 //   --aspect <w:h|auto> Cell aspect ratio (default: 16:9; use "auto" to match each reference)
 //   --crop-height <px>  Cell height for --crops sheets (default: 360)
 //   --crop-frac <0-1>   Fraction of frame height/width per crop window (default: 0.35)
-//   --prefix <str>      Shot filename prefix for --per-shot/--crops (default: S)
-//   --ext <jpg|png>     Output format for --per-shot/--crops (default: jpg)
+//   --prefix <str>      Shot filename prefix for --per-shot/--crops/--diff (default: S)
+//   --ext <jpg|png>     Output format for --per-shot/--crops/--diff (default: jpg)
 //   --seed <str>        Deterministic seed for --blind L/R assignment
 //   --key <file>        Write --blind JSON answer key to file instead of stdout
 //
@@ -39,6 +42,12 @@ const DEFAULTS = Object.freeze({
   PREFIX: 'S',
   EXT: 'jpg',
   JPEG_QUALITY: '2',
+  DIFF_BG_DIM: 0.35,
+  DIFF_GAIN_R: 5,
+  DIFF_GAIN_G: 4,
+  DIFF_OFFSET_G: 40,
+  DIFF_GAIN_B: 4,
+  DIFF_OFFSET_B: 105,
   CROP_BANDS: [
     { name: 'horizon', cx: 0.5, cy: 0.3 },
     { name: 'center', cx: 0.5, cy: 0.5 },
@@ -51,15 +60,16 @@ const USAGE = [
   '  --out <file>         Stacked overview image (reference left, render right)',
   '  --per-shot <dir>     Individual side-by-side image per shot (S01.jpg, ...)',
   '  --crops <dir>        Individual 3-band detail crop sheets per shot (S01_crops.jpg, ...)',
+  '  --diff <dir>         Spatial diff heatmap per shot (S01_diff.jpg; "recreate closely" only)',
   '  --blind              Randomize left/right order per shot and emit JSON key',
   '  --seed <str>         Deterministic seed for --blind order',
   '  --key <file>         Write --blind JSON key to file instead of stdout',
-  '  --height <px>        Cell height (default 540 for --out, 720 for --per-shot)',
+  '  --height <px>        Cell height (default 540 for --out, 720 for --per-shot/--diff)',
   '  --aspect <w:h|auto>  Cell aspect ratio (default 16:9; "auto" matches reference)',
   '  --crop-height <px>   Crop cell height (default 360)',
   '  --crop-frac <float>  Normalized crop size 0.1-0.8 (default 0.35)',
-  '  --prefix <str>       Shot prefix for per-shot/crop files (default S)',
-  '  --ext <jpg|png>      File extension for per-shot/crop outputs (default jpg)',
+  '  --prefix <str>       Shot prefix for per-shot/crop/diff files (default S)',
+  '  --ext <jpg|png>      File extension for per-shot/crop/diff outputs (default jpg)',
 ].join('\n');
 
 function fail(msg) {
@@ -84,7 +94,9 @@ function parseAspect(aspect) {
   if (!m) fail('--aspect must be <w>:<h> (e.g. 16:9) or "auto"');
   const aw = Number(m[1]);
   const ah = Number(m[2]);
-  if (aw <= 0 || ah <= 0) fail('--aspect dimensions must be positive');
+  if (!Number.isFinite(aw) || !Number.isFinite(ah) || aw <= 0 || ah <= 0) {
+    fail('--aspect dimensions must be positive');
+  }
   return aw / ah;
 }
 
@@ -141,11 +153,16 @@ function formatShotId(prefix, idx) {
   return `${prefix}${String(idx + 1).padStart(2, '0')}`;
 }
 
+function fitFilter(w, h) {
+  return `format=rgb24,scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
+}
+
 function renderPairImage(leftFile, rightFile, w, h, outFile) {
   ensureParentDir(outFile);
+  const fit = fitFilter(w, h);
   const graph = [
-    `[0:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c0]`,
-    `[1:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c1]`,
+    `[0:v]${fit}[c0]`,
+    `[1:v]${fit}[c1]`,
     '[c0][c1]hstack=inputs=2[outv]',
   ].join(';');
   runFfmpeg([
@@ -160,6 +177,7 @@ function renderPairImage(leftFile, rightFile, w, h, outFile) {
 
 function renderStackedOverview(orderedPairs, w, h, outFile) {
   ensureParentDir(outFile);
+  const fit = fitFilter(w, h);
   const graph = [];
   const inputs = [];
   for (let r = 0; r < orderedPairs.length; r++) {
@@ -167,8 +185,8 @@ function renderStackedOverview(orderedPairs, w, h, outFile) {
     const i0 = 2 * r;
     const i1 = 2 * r + 1;
     graph.push(
-      `[${i0}:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c${i0}]`,
-      `[${i1}:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c${i1}]`,
+      `[${i0}:v]${fit}[c${i0}]`,
+      `[${i1}:v]${fit}[c${i1}]`,
       `[c${i0}][c${i1}]hstack=inputs=2[row${r}]`
     );
   }
@@ -188,8 +206,8 @@ function renderCropSheet(leftFile, rightFile, refDims, cropHeight, cropFrac, out
   ensureParentDir(outFile);
   const baseW = even(refDims.w);
   const baseH = even(refDims.h);
-  const cw = Math.max(32, even(baseW * cropFrac));
-  const ch = Math.max(32, even(baseH * cropFrac));
+  const cw = Math.min(baseW, Math.max(2, even(baseW * cropFrac)));
+  const ch = Math.min(baseH, Math.max(2, even(baseH * cropFrac)));
   const outH = even(cropHeight);
   const outW = even((outH * cw) / ch);
 
@@ -198,8 +216,8 @@ function renderCropSheet(leftFile, rightFile, refDims, cropHeight, cropFrac, out
   const splitR = bands.map((_, i) => `[r${i}]`).join('');
 
   const graph = [
-    `[0:v]scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitL}`,
-    `[1:v]scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitR}`,
+    `[0:v]format=rgb24,scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitL}`,
+    `[1:v]format=rgb24,scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitR}`,
   ];
 
   for (let i = 0; i < bands.length; i++) {
@@ -226,11 +244,42 @@ function renderCropSheet(leftFile, rightFile, refDims, cropHeight, cropFrac, out
   return { outW, outH, cropW: cw, cropH: ch, bands: bands.map((b) => b.name) };
 }
 
+function renderDiffHeatmap(refFile, renderFile, w, h, outFile) {
+  ensureParentDir(outFile);
+  // Keep scale+pad in rgb24 (pad does not support gbrp), then convert to planar gbrp
+  // right before blend so ffmpeg never silently falls back to yuv420p.
+  const fitGbrp = `${fitFilter(w, h)},format=gbrp`;
+  const dim = DEFAULTS.DIFF_BG_DIM;
+  const rExpr = `clip(val*${DEFAULTS.DIFF_GAIN_R},0,255)`;
+  const gExpr = `clip((val-${DEFAULTS.DIFF_OFFSET_G})*${DEFAULTS.DIFF_GAIN_G},0,255)`;
+  const bExpr = `clip((val-${DEFAULTS.DIFF_OFFSET_B})*${DEFAULTS.DIFF_GAIN_B},0,255)`;
+  // Equal 1/3 RGB weighting preserves blue sky/water differences that BT.601 luma underweights.
+  const avgRgb = 'colorchannelmixer=rr=0.333:rg=0.333:rb=0.333:gr=0.333:gg=0.333:gb=0.333:br=0.333:bg=0.333:bb=0.333';
+
+  const graph = [
+    `[0:v]${fitGbrp},split=2[ref_d][ref_bg]`,
+    `[1:v]${fitGbrp}[ren_d]`,
+    `[ref_bg]format=gray,format=gbrp,lutrgb=r='val*${dim}':g='val*${dim}':b='val*${dim}'[bg]`,
+    `[ref_d][ren_d]blend=all_mode=difference,${avgRgb},lutrgb=r='${rExpr}':g='${gExpr}':b='${bExpr}'[heat]`,
+    '[bg][heat]blend=all_mode=addition,format=rgb24[outv]',
+  ].join(';');
+
+  runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-i', refFile, '-i', renderFile,
+    '-filter_complex', graph,
+    '-map', '[outv]', '-frames:v', '1',
+    ...qualityArgs(outFile),
+    outFile,
+  ]);
+}
+
 // Parse CLI arguments
 const args = process.argv.slice(2);
 let out = null;
 let perShotDir = null;
 let cropsDir = null;
+let diffDir = null;
 let height = null;
 let aspect = DEFAULTS.ASPECT;
 let cropHeight = DEFAULTS.CROP_HEIGHT;
@@ -247,6 +296,7 @@ for (let i = 0; i < args.length; i++) {
   if (a === '--out') out = nextArg(args, i++, a);
   else if (a === '--per-shot') perShotDir = nextArg(args, i++, a);
   else if (a === '--crops') cropsDir = nextArg(args, i++, a);
+  else if (a === '--diff') diffDir = nextArg(args, i++, a);
   else if (a === '--height') height = Number(nextArg(args, i++, a));
   else if (a === '--aspect') aspect = nextArg(args, i++, a);
   else if (a === '--crop-height') cropHeight = Number(nextArg(args, i++, a));
@@ -261,8 +311,11 @@ for (let i = 0; i < args.length; i++) {
   else inputs.push(a);
 }
 
-if (!out && !perShotDir && !cropsDir) {
-  fail('specify at least one output: --out <file>, --per-shot <dir>, or --crops <dir>');
+if (!out && !perShotDir && !cropsDir && !diffDir) {
+  fail('specify at least one output: --out <file>, --per-shot <dir>, --crops <dir>, or --diff <dir>');
+}
+if (blind && diffDir) {
+  fail('--diff cannot be combined with --blind (spatial diff overlays the reference landmark guide and would leak blind order)');
 }
 if (height !== null && (!Number.isInteger(height) || height < DEFAULTS.MIN_HEIGHT)) {
   fail(`--height must be an integer >= ${DEFAULTS.MIN_HEIGHT}`);
@@ -349,6 +402,20 @@ if (cropsDir) {
   if (!blind || keyFile) {
     console.log(`wrote ${pairs.length} detail crop sheet${pairs.length > 1 ? 's' : ''} to ${cropsDir}/ (bands: ${DEFAULTS.CROP_BANDS.map((b) => b.name).join(', ')})`);
   }
+}
+
+if (diffDir) {
+  mkdirSync(diffDir, { recursive: true });
+  const h = even(height ?? DEFAULTS.PER_SHOT_HEIGHT);
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    const ratio = fixedRatio ?? p.refDims.w / p.refDims.h;
+    const w = even(h * ratio);
+    const dest = join(diffDir, `${p.shot}_diff.${ext}`);
+    renderDiffHeatmap(p.ref, p.render, w, h, dest);
+    keyEntries[i].files.diff = dest;
+  }
+  console.log(`wrote ${pairs.length} spatial diff heatmap${pairs.length > 1 ? 's' : ''} to ${diffDir}/ (height ${h}px, "recreate closely" mode)`);
 }
 
 if (out) {
