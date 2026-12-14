@@ -83,6 +83,11 @@ function nextArg(args, i, flag) {
   return args[i + 1];
 }
 
+function parseNonEmpty(raw, flag) {
+  if (String(raw).trim() === '') fail(`${flag} must be non-empty`);
+  return raw;
+}
+
 function parseStrictNumber(raw, flag) {
   if (String(raw).trim() === '') fail(`${flag} must be a number`);
   const n = Number(raw);
@@ -300,10 +305,10 @@ const inputs = [];
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === '--out') out = nextArg(args, i++, a);
-  else if (a === '--per-shot') perShotDir = nextArg(args, i++, a);
-  else if (a === '--crops') cropsDir = nextArg(args, i++, a);
-  else if (a === '--diff') diffDir = nextArg(args, i++, a);
+  if (a === '--out') out = parseNonEmpty(nextArg(args, i++, a), a);
+  else if (a === '--per-shot') perShotDir = parseNonEmpty(nextArg(args, i++, a), a);
+  else if (a === '--crops') cropsDir = parseNonEmpty(nextArg(args, i++, a), a);
+  else if (a === '--diff') diffDir = parseNonEmpty(nextArg(args, i++, a), a);
   else if (a === '--height') height = parseStrictNumber(nextArg(args, i++, a), a);
   else if (a === '--aspect') aspect = nextArg(args, i++, a);
   else if (a === '--crop-height') cropHeight = parseStrictNumber(nextArg(args, i++, a), a);
@@ -311,8 +316,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--prefix') prefix = nextArg(args, i++, a);
   else if (a === '--ext') ext = nextArg(args, i++, a).replace(/^\./, '').toLowerCase();
   else if (a === '--blind') blind = true;
-  else if (a === '--seed') seed = nextArg(args, i++, a);
-  else if (a === '--key') keyFile = nextArg(args, i++, a);
+  else if (a === '--seed') seed = parseNonEmpty(nextArg(args, i++, a), a);
+  else if (a === '--key') keyFile = parseNonEmpty(nextArg(args, i++, a), a);
   else if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
   else if (a.startsWith('-')) fail(`unknown option: ${a}`);
   else inputs.push(a);

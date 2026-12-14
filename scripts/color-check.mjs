@@ -89,6 +89,11 @@ function nextArg(args, i, flag) {
   return args[i + 1];
 }
 
+function parseNonEmpty(raw, flag) {
+  if (String(raw).trim() === '') fail(`${flag} must be a non-empty path`);
+  return raw;
+}
+
 function parsePositiveNumber(raw, flag) {
   if (String(raw).trim() === '') fail(`${flag} must be a positive finite number`);
   const n = Number(raw);
@@ -502,8 +507,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--width') sampleWidth = parseStrictInt(nextArg(args, i++, a), a);
   else if (a === '--spatial') spatial = true;
   else if (a === '--spatial-width') spatialMaxWidth = parseStrictInt(nextArg(args, i++, a), a);
-  else if (a === '--out-json') outJson = nextArg(args, i++, a);
-  else if (a === '--prev') prevFile = nextArg(args, i++, a);
+  else if (a === '--out-json') outJson = parseNonEmpty(nextArg(args, i++, a), a);
+  else if (a === '--prev') prevFile = parseNonEmpty(nextArg(args, i++, a), a);
   else if (a === '--fail-on-regression') failOnRegression = true;
   else if (a === '--warn-sat') warnSat = parsePositiveNumber(nextArg(args, i++, a), a);
   else if (a === '--warn-val') warnVal = parsePositiveNumber(nextArg(args, i++, a), a);
