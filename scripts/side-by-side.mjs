@@ -1,17 +1,66 @@
 #!/usr/bin/env node
-// Builds one comparison image: each reference/render pair becomes a row
-// (reference left, render right), rows stacked top to bottom.
-// Every cell is fitted into the same box (letterboxed, never stretched),
-// so references and renders with different sizes still line up.
+// Builds reference/render comparison images for the Cook Loop.
 //
-// Usage: node side-by-side.mjs --out compare.jpg ref1.png render1.png [ref2.png render2.png ...]
-// Options: --height <px> per cell (default 540), --aspect <w:h> per cell (default 16:9)
-// Needs ffmpeg on PATH.
+// Modes:
+//   --out <file>        Single stacked image (reference left, render right, one row per shot)
+//   --per-shot <dir>    One full-resolution side-by-side image per shot (S01.jpg, S02.jpg, ...)
+//                       Recommended for Gemini and vision critics to avoid downsampling detail.
+//   --crops <dir>       Per-shot 3-band 1:1 detail crop sheets (horizon, center, foreground)
+//                       for inspecting far-distance foliage, materials, and typography.
+//   --blind             Randomly swap left/right per shot for true blind-pair testing.
+//                       Prints JSON answer key to stdout (or writes to --key <file>).
+//
+// Options:
+//   --height <px>       Cell height in px (default: 540 for --out, 720 for --per-shot)
+//   --aspect <w:h|auto> Cell aspect ratio (default: 16:9; use "auto" to match each reference)
+//   --crop-height <px>  Cell height for --crops sheets (default: 360)
+//   --crop-frac <0-1>   Fraction of frame height/width per crop window (default: 0.35)
+//   --prefix <str>      Shot filename prefix for --per-shot/--crops (default: S)
+//   --ext <jpg|png>     Output format for --per-shot/--crops (default: jpg)
+//   --seed <str>        Deterministic seed for --blind L/R assignment
+//   --key <file>        Write --blind JSON answer key to file instead of stdout
+//
+// Needs Node 18+ and ffmpeg/ffprobe on PATH.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { createHash, randomInt } from 'node:crypto';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-const USAGE = 'usage: node side-by-side.mjs --out compare.jpg ref1.png render1.png [ref2.png render2.png ...] [--height 540] [--aspect 16:9]';
+const DEFAULTS = Object.freeze({
+  STACK_HEIGHT: 540,
+  PER_SHOT_HEIGHT: 720,
+  MIN_HEIGHT: 64,
+  ASPECT: '16:9',
+  CROP_HEIGHT: 360,
+  CROP_FRAC: 0.35,
+  MIN_CROP_FRAC: 0.1,
+  MAX_CROP_FRAC: 0.8,
+  PREFIX: 'S',
+  EXT: 'jpg',
+  JPEG_QUALITY: '2',
+  CROP_BANDS: [
+    { name: 'horizon', cx: 0.5, cy: 0.3 },
+    { name: 'center', cx: 0.5, cy: 0.5 },
+    { name: 'foreground', cx: 0.5, cy: 0.78 },
+  ],
+});
+
+const USAGE = [
+  'usage: node side-by-side.mjs [options] ref1.png render1.png [ref2.png render2.png ...]',
+  '  --out <file>         Stacked overview image (reference left, render right)',
+  '  --per-shot <dir>     Individual side-by-side image per shot (S01.jpg, ...)',
+  '  --crops <dir>        Individual 3-band detail crop sheets per shot (S01_crops.jpg, ...)',
+  '  --blind              Randomize left/right order per shot and emit JSON key',
+  '  --seed <str>         Deterministic seed for --blind order',
+  '  --key <file>         Write --blind JSON key to file instead of stdout',
+  '  --height <px>        Cell height (default 540 for --out, 720 for --per-shot)',
+  '  --aspect <w:h|auto>  Cell aspect ratio (default 16:9; "auto" matches reference)',
+  '  --crop-height <px>   Crop cell height (default 360)',
+  '  --crop-frac <float>  Normalized crop size 0.1-0.8 (default 0.35)',
+  '  --prefix <str>       Shot prefix for per-shot/crop files (default S)',
+  '  --ext <jpg|png>      File extension for per-shot/crop outputs (default jpg)',
+].join('\n');
 
 function fail(msg) {
   console.error(`side-by-side: ${msg}`);
@@ -19,57 +68,307 @@ function fail(msg) {
   process.exit(1);
 }
 
+function nextArg(args, i, flag) {
+  if (i + 1 >= args.length) fail(`missing value for ${flag}`);
+  return args[i + 1];
+}
+
+function even(n) {
+  const rounded = Math.round(n);
+  return Math.max(2, rounded - (rounded % 2));
+}
+
+function parseAspect(aspect) {
+  if (aspect === 'auto') return null;
+  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(aspect || '');
+  if (!m) fail('--aspect must be <w>:<h> (e.g. 16:9) or "auto"');
+  const aw = Number(m[1]);
+  const ah = Number(m[2]);
+  if (aw <= 0 || ah <= 0) fail('--aspect dimensions must be positive');
+  return aw / ah;
+}
+
+function probeDimensions(file) {
+  const res = spawnSync(
+    'ffprobe',
+    [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height',
+      '-of', 'csv=s=x:p=0',
+      file,
+    ],
+    { encoding: 'utf8' }
+  );
+  if (res.error || res.status !== 0) {
+    fail(`ffprobe failed on ${file}: ${res.stderr || res.error?.message}`);
+  }
+  const [wStr, hStr] = res.stdout.trim().split('x');
+  const w = Number(wStr);
+  const h = Number(hStr);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    fail(`could not read image dimensions for ${file}: "${res.stdout.trim()}"`);
+  }
+  return { w, h };
+}
+
+function decideSwap(blind, seed, shotIndex) {
+  if (!blind) return false;
+  if (seed !== null) {
+    const digest = createHash('sha256').update(`${seed}:${shotIndex}`).digest();
+    return (digest[0] & 1) === 1;
+  }
+  return randomInt(0, 2) === 1;
+}
+
+function ensureParentDir(filePath) {
+  const dir = dirname(filePath);
+  if (dir && dir !== '.') mkdirSync(dir, { recursive: true });
+}
+
+function runFfmpeg(ffArgs) {
+  const run = spawnSync('ffmpeg', ffArgs, { encoding: 'utf8' });
+  if (run.error || run.status !== 0) {
+    fail(`ffmpeg failed:\n${run.stderr || run.error?.message}`);
+  }
+}
+
+function qualityArgs(outPath) {
+  return /\.png$/i.test(outPath) ? [] : ['-q:v', DEFAULTS.JPEG_QUALITY];
+}
+
+function formatShotId(prefix, idx) {
+  return `${prefix}${String(idx + 1).padStart(2, '0')}`;
+}
+
+function renderPairImage(leftFile, rightFile, w, h, outFile) {
+  ensureParentDir(outFile);
+  const graph = [
+    `[0:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c0]`,
+    `[1:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c1]`,
+    '[c0][c1]hstack=inputs=2[outv]',
+  ].join(';');
+  runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-i', leftFile, '-i', rightFile,
+    '-filter_complex', graph,
+    '-map', '[outv]', '-frames:v', '1',
+    ...qualityArgs(outFile),
+    outFile,
+  ]);
+}
+
+function renderStackedOverview(orderedPairs, w, h, outFile) {
+  ensureParentDir(outFile);
+  const graph = [];
+  const inputs = [];
+  for (let r = 0; r < orderedPairs.length; r++) {
+    inputs.push(orderedPairs[r].leftFile, orderedPairs[r].rightFile);
+    const i0 = 2 * r;
+    const i1 = 2 * r + 1;
+    graph.push(
+      `[${i0}:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c${i0}]`,
+      `[${i1}:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c${i1}]`,
+      `[c${i0}][c${i1}]hstack=inputs=2[row${r}]`
+    );
+  }
+  if (orderedPairs.length === 1) {
+    graph.push('[row0]null[outv]');
+  } else {
+    const rows = Array.from({ length: orderedPairs.length }, (_, r) => `[row${r}]`).join('');
+    graph.push(`${rows}vstack=inputs=${orderedPairs.length}[outv]`);
+  }
+  const ffArgs = ['-hide_banner', '-loglevel', 'error', '-y'];
+  for (const f of inputs) ffArgs.push('-i', f);
+  ffArgs.push('-filter_complex', graph.join(';'), '-map', '[outv]', '-frames:v', '1', ...qualityArgs(outFile), outFile);
+  runFfmpeg(ffArgs);
+}
+
+function renderCropSheet(leftFile, rightFile, refDims, cropHeight, cropFrac, outFile) {
+  ensureParentDir(outFile);
+  const baseW = even(refDims.w);
+  const baseH = even(refDims.h);
+  const cw = Math.max(32, even(baseW * cropFrac));
+  const ch = Math.max(32, even(baseH * cropFrac));
+  const outH = even(cropHeight);
+  const outW = even((outH * cw) / ch);
+
+  const bands = DEFAULTS.CROP_BANDS;
+  const splitL = bands.map((_, i) => `[l${i}]`).join('');
+  const splitR = bands.map((_, i) => `[r${i}]`).join('');
+
+  const graph = [
+    `[0:v]scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitL}`,
+    `[1:v]scale=${baseW}:${baseH}:flags=lanczos,setsar=1,split=${bands.length}${splitR}`,
+  ];
+
+  for (let i = 0; i < bands.length; i++) {
+    const b = bands[i];
+    const x = Math.max(0, Math.min(baseW - cw, Math.round(b.cx * baseW - cw / 2)));
+    const y = Math.max(0, Math.min(baseH - ch, Math.round(b.cy * baseH - ch / 2)));
+    graph.push(
+      `[l${i}]crop=${cw}:${ch}:${x}:${y},scale=${outW}:${outH}:flags=lanczos,setsar=1[lc${i}]`,
+      `[r${i}]crop=${cw}:${ch}:${x}:${y},scale=${outW}:${outH}:flags=lanczos,setsar=1[rc${i}]`,
+      `[lc${i}][rc${i}]hstack=inputs=2[crow${i}]`
+    );
+  }
+  const allRows = bands.map((_, i) => `[crow${i}]`).join('');
+  graph.push(`${allRows}vstack=inputs=${bands.length}[outv]`);
+
+  runFfmpeg([
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-i', leftFile, '-i', rightFile,
+    '-filter_complex', graph.join(';'),
+    '-map', '[outv]', '-frames:v', '1',
+    ...qualityArgs(outFile),
+    outFile,
+  ]);
+  return { outW, outH, cropW: cw, cropH: ch, bands: bands.map((b) => b.name) };
+}
+
+// Parse CLI arguments
 const args = process.argv.slice(2);
 let out = null;
-let height = 540;
-let aspect = '16:9';
+let perShotDir = null;
+let cropsDir = null;
+let height = null;
+let aspect = DEFAULTS.ASPECT;
+let cropHeight = DEFAULTS.CROP_HEIGHT;
+let cropFrac = DEFAULTS.CROP_FRAC;
+let prefix = DEFAULTS.PREFIX;
+let ext = DEFAULTS.EXT;
+let blind = false;
+let seed = null;
+let keyFile = null;
 const inputs = [];
+
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === '--out') out = args[++i];
-  else if (a === '--height') height = Number(args[++i]);
-  else if (a === '--aspect') aspect = args[++i];
+  if (a === '--out') out = nextArg(args, i++, a);
+  else if (a === '--per-shot') perShotDir = nextArg(args, i++, a);
+  else if (a === '--crops') cropsDir = nextArg(args, i++, a);
+  else if (a === '--height') height = Number(nextArg(args, i++, a));
+  else if (a === '--aspect') aspect = nextArg(args, i++, a);
+  else if (a === '--crop-height') cropHeight = Number(nextArg(args, i++, a));
+  else if (a === '--crop-frac') cropFrac = Number(nextArg(args, i++, a));
+  else if (a === '--prefix') prefix = nextArg(args, i++, a);
+  else if (a === '--ext') ext = nextArg(args, i++, a).replace(/^\./, '').toLowerCase();
+  else if (a === '--blind') blind = true;
+  else if (a === '--seed') seed = nextArg(args, i++, a);
+  else if (a === '--key') keyFile = nextArg(args, i++, a);
   else if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
+  else if (a.startsWith('-')) fail(`unknown option: ${a}`);
   else inputs.push(a);
 }
 
-if (!out) fail('missing --out');
-if (!Number.isInteger(height) || height < 64) fail('--height must be an integer of at least 64');
-const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(aspect || '');
-if (!m) fail('--aspect must look like 16:9');
-if (inputs.length < 2 || inputs.length % 2 !== 0) fail('give images in pairs: reference first, then render');
+if (!out && !perShotDir && !cropsDir) {
+  fail('specify at least one output: --out <file>, --per-shot <dir>, or --crops <dir>');
+}
+if (height !== null && (!Number.isInteger(height) || height < DEFAULTS.MIN_HEIGHT)) {
+  fail(`--height must be an integer >= ${DEFAULTS.MIN_HEIGHT}`);
+}
+if (!Number.isInteger(cropHeight) || cropHeight < DEFAULTS.MIN_HEIGHT) {
+  fail(`--crop-height must be an integer >= ${DEFAULTS.MIN_HEIGHT}`);
+}
+if (!Number.isFinite(cropFrac) || cropFrac < DEFAULTS.MIN_CROP_FRAC || cropFrac > DEFAULTS.MAX_CROP_FRAC) {
+  fail(`--crop-frac must be between ${DEFAULTS.MIN_CROP_FRAC} and ${DEFAULTS.MAX_CROP_FRAC}`);
+}
+if (ext !== 'jpg' && ext !== 'png') fail('--ext must be "jpg" or "png"');
+if (!/^[A-Za-z0-9_-]+$/.test(prefix)) fail('--prefix must be alphanumeric, hyphen, or underscore');
+
+const fixedRatio = parseAspect(aspect);
+if (inputs.length < 2 || inputs.length % 2 !== 0) {
+  fail('give images in pairs: reference first, then render');
+}
 for (const f of inputs) {
   if (!existsSync(f) || !statSync(f).isFile()) fail(`not a file: ${f}`);
 }
 
-const probe = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' });
-if (probe.error || probe.status !== 0) fail('ffmpeg not found on PATH');
+const probeFf = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' });
+if (probeFf.error || probeFf.status !== 0) fail('ffmpeg not found on PATH');
 
-const h = height - (height % 2);
-const w = Math.round((h * Number(m[1])) / Number(m[2]) / 2) * 2;
-const rows = inputs.length / 2;
-
-const graph = [];
-for (let i = 0; i < inputs.length; i++) {
-  graph.push(
-    `[${i}:v]scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease,` +
-      `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[c${i}]`
-  );
-}
-for (let r = 0; r < rows; r++) {
-  graph.push(`[c${2 * r}][c${2 * r + 1}]hstack=inputs=2[row${r}]`);
-}
-if (rows === 1) {
-  graph.push('[row0]null[outv]');
-} else {
-  const all = Array.from({ length: rows }, (_, r) => `[row${r}]`).join('');
-  graph.push(`${all}vstack=inputs=${rows}[outv]`);
+const needsProbe = fixedRatio === null || cropsDir !== null;
+if (needsProbe) {
+  const probeFp = spawnSync('ffprobe', ['-version'], { encoding: 'utf8' });
+  if (probeFp.error || probeFp.status !== 0) fail('ffprobe not found on PATH (needed for --aspect auto and --crops)');
 }
 
-const ffArgs = ['-hide_banner', '-loglevel', 'error', '-y'];
-for (const f of inputs) ffArgs.push('-i', f);
-ffArgs.push('-filter_complex', graph.join(';'), '-map', '[outv]', '-frames:v', '1', '-q:v', '2', out);
+const pairCount = inputs.length / 2;
+const pairs = [];
+for (let r = 0; r < pairCount; r++) {
+  const ref = inputs[2 * r];
+  const render = inputs[2 * r + 1];
+  const swapped = decideSwap(blind, seed, r);
+  const refDims = needsProbe ? probeDimensions(ref) : null;
+  pairs.push({
+    shot: formatShotId(prefix, r),
+    ref,
+    render,
+    refDims,
+    swapped,
+    leftRole: swapped ? 'render' : 'ref',
+    rightRole: swapped ? 'ref' : 'render',
+    leftFile: swapped ? render : ref,
+    rightFile: swapped ? ref : render,
+  });
+}
 
-const run = spawnSync('ffmpeg', ffArgs, { encoding: 'utf8' });
-if (run.status !== 0) fail(`ffmpeg failed:\n${run.stderr}`);
-console.log(`wrote ${out}: ${rows} row${rows > 1 ? 's' : ''} of ${w}x${h} cells, reference left, render right`);
+const keyEntries = pairs.map((p) => ({
+  shot: p.shot,
+  left: p.leftRole,
+  right: p.rightRole,
+  ref: p.ref,
+  render: p.render,
+  files: {},
+}));
+
+if (perShotDir) {
+  mkdirSync(perShotDir, { recursive: true });
+  const h = even(height ?? DEFAULTS.PER_SHOT_HEIGHT);
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    const ratio = fixedRatio ?? p.refDims.w / p.refDims.h;
+    const w = even(h * ratio);
+    const dest = join(perShotDir, `${p.shot}.${ext}`);
+    renderPairImage(p.leftFile, p.rightFile, w, h, dest);
+    keyEntries[i].files.pair = dest;
+  }
+  if (!blind || keyFile) {
+    console.log(`wrote ${pairs.length} per-shot comparison${pairs.length > 1 ? 's' : ''} to ${perShotDir}/ (height ${h}px${blind ? ', BLIND order' : ', ref left / render right'})`);
+  }
+}
+
+if (cropsDir) {
+  mkdirSync(cropsDir, { recursive: true });
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    const dest = join(cropsDir, `${p.shot}_crops.${ext}`);
+    renderCropSheet(p.leftFile, p.rightFile, p.refDims, cropHeight, cropFrac, dest);
+    keyEntries[i].files.crops = dest;
+  }
+  if (!blind || keyFile) {
+    console.log(`wrote ${pairs.length} detail crop sheet${pairs.length > 1 ? 's' : ''} to ${cropsDir}/ (bands: ${DEFAULTS.CROP_BANDS.map((b) => b.name).join(', ')})`);
+  }
+}
+
+if (out) {
+  const h = even(height ?? DEFAULTS.STACK_HEIGHT);
+  const ratio = fixedRatio ?? pairs[0].refDims.w / pairs[0].refDims.h;
+  const w = even(h * ratio);
+  renderStackedOverview(pairs, w, h, out);
+  for (const e of keyEntries) e.files.overview = out;
+  if (!blind || keyFile) {
+    console.log(`wrote ${out}: ${pairs.length} row${pairs.length > 1 ? 's' : ''} of ${w}x${h} cells${blind ? ', BLIND order' : ', reference left, render right'}`);
+  }
+}
+
+if (blind) {
+  const payload = JSON.stringify({ mode: 'blind', seed, pairs: keyEntries }, null, 2);
+  if (keyFile) {
+    ensureParentDir(keyFile);
+    writeFileSync(keyFile, `${payload}\n`, 'utf8');
+    console.log(`wrote blind answer key to ${keyFile} (keep out of critic prompts)`);
+  } else {
+    console.log(payload);
+  }
+}
