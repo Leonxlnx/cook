@@ -1,59 +1,84 @@
+| Version | Summary |
+| :--- | :--- |
+| `20261214.01` | Add `ffmpeg` audio loudness/clipping checks, native multimodal final-clip inspection, and expanded secret/path privacy scan. |
+
 # Ship
 
 ## Before the final render
 
-- The user approved the stills in chat. Without that, do not start.
-- Test the pipeline at final settings on 3 to 5 seconds: frames correct, timing right, audio in sync, the file plays.
-- Measure seconds per frame and estimate the full render. Put the estimate in the progress note. Final renders on a laptop take hours: the Athenaion 4K render took about 13h of GPU time on an integrated GPU.
-- Write frames to disk and skip existing frames on restart, so a crash or a usage stop does not cost the whole render.
-- Encode at the end and mux the audio, for example:
-  `ffmpeg -framerate 30 -i frames/%05d.png -i music.wav -c:v libx264 -pix_fmt yuv420p -crf 16 -c:a aac -b:a 320k -shortest -movflags +faststart final.mp4`
+- **Hard gate:** the user explicitly approved the stills in chat. Never start without approval.
+- Test the pipeline at final settings on a 3 to 5 second segment: verify frames, timing, audio sync, and playback.
+- Measure seconds per frame and estimate total wall-clock render time. Include the estimate in your progress note (4K offline renders on laptop GPUs can take hours).
+- **Resumable frame output:** write numbered frames to disk and skip already-rendered valid frames on restart so a crash or interruption never loses progress.
+- Encode at the end and mux audio:
+  ```bash
+  ffmpeg -framerate 30 -i frames/%05d.png -i music.wav \
+    -c:v libx264 -pix_fmt yuv420p -crf 16 \
+    -c:a aac -b:a 320k -shortest -movflags +faststart final.mp4
+  ```
 
-## Video for X
+## Video spec (X / social showcases)
 
-- The first frame is the thumbnail and must be impressive on its own. Treat the first 1.5 seconds as the cover image.
-- Best scene first. Then reveal more step by step, for example from behind a rock, then the camera rises and the view opens.
-- A new place every 6 to 7 seconds. Sometimes fast, sometimes slow. Transitions between scenes have to be really good.
-- Slow, cinematic camera moves. Drone-like is fine as a feel, with no drone UI and no drone noise.
-- No text on screen.
-- Music: licensed and free, credited. Nature sound where it fits.
-- Length: 30 to 60 seconds, about 1 minute for world showcases.
-- 1080p 30fps is enough for X. Render 4K or ultra-wide only when the brief asks.
+- **First frame = thumbnail:** must look compelling on its own. Treat the first 1.5 seconds as the cover image.
+- **Best scene first:** open strong, then reveal scale progressively (e.g., rising past foreground geometry into the vista).
+- **Pacing:** a fresh angle or location every 6 to 7 seconds, mixing slow and brisk rhythms, with purposeful transitions.
+- **Camera:** slow, cinematic motion (drone-like feel is fine, with zero drone HUD/UI and zero drone audio).
+- **No text on screen** (unless `BRIEF.md` asks for a product launch video with titles).
+- **Sound:** properly licensed free music, credited, plus natural ambience where it fits.
+- **Length & format:** 30 to 60 seconds (~1 minute for world showcases). 1080p 30fps is plenty for X; render 4K or ultrawide only if `BRIEF.md` specifies it.
 
-## Check the final file
+## Verify the final file
 
-Measure, do not assume:
+Measure, never assume:
 
-`ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate:format=duration -of compact final.mp4`
+1. **Stream & container metadata:**
+   ```bash
+   ffprobe -v error \
+     -show_entries stream=codec_type,codec_name,width,height,r_frame_rate:format=duration \
+     -of compact final.mp4
+   ```
+   Confirm resolution, fps, duration, and presence of the audio stream (when expected).
 
-Check resolution, fps, duration and that an audio stream exists. Export the first frame (`ffmpeg -i final.mp4 -frames:v 1 cook/first_frame.png`) and look at it. Make a contact sheet of the final video and send it with the file path.
+2. **Audio levels & clipping (when audio is present):**
+   ```bash
+   ffmpeg -hide_banner -i final.mp4 -af volumedetect -f null -
+   ```
+   Verify `max_volume` does not clip (ideally `<= -0.5 dB`) and `mean_volume` is audible and balanced.
+
+3. **Visual & audible inspection:**
+   - Export the first frame (`ffmpeg -y -i final.mp4 -frames:v 1 cook/first_frame.png`) and inspect it at full size.
+   - Generate a contact sheet (`ffmpeg -y -i final.mp4 -vf "fps=1,scale=480:-1,tile=6x5" cook/final_sheet_%02d.png`).
+   - **In Antigravity / Gemini:** also inspect `final.mp4` directly with `read_file` to verify real-time motion smoothness, cuts, and audio sync by eye and ear.
+   - Deliver the contact sheet, first frame, verified `ffprobe` numbers, and file path to the user.
 
 ## Public repo
 
-Only if BRIEF.md allows pushing. Otherwise prepare everything locally and say it is ready.
-- README: what it is, a hero image or GIF, a reference vs render comparison, how to run, how to render.
-- `docs/PROMPT.md`: the user's real prompt, merged from all their messages in the session and cleaned up, not rewritten. Name the model, its settings and the number of references.
-- Credits: music, sound, any external asset, libraries.
-- Honest numbers, measured or derived from logs, with estimates marked as estimates: total hours, subagents and the most in parallel, lines of code, output tokens, a cost estimate and the plan it ran on, hardware, render time.
-- References: publish only references the user made or owns, such as their own generated images. Never publish or name third-party clips or screens.
-- `cook/` is working state. Publish it only if the user wants to, and never with third-party references.
+Only push or publish if `BRIEF.md` explicitly allows it. Otherwise prepare everything locally and report that it is ready to review.
 
-Example of honest numbers (Athenaion, built by Claude Opus 5.5):
+- **README:** what it is, hero image or GIF, reference-vs-render comparison, how to run, and how to render.
+- **`docs/PROMPT.md`:** the user's real prompt merged across their messages and lightly cleaned without rewriting intent. Record the model, harness, key settings, and number of references.
+- **Credits:** music, SFX, any external assets, and libraries.
+- **Honest numbers:** measured or derived from logs (explicitly marking any estimates): total hours, subagents (total + peak parallel), lines of code, token/cost estimates if readable, hardware, and final render time.
+- **References:** publish only references the user created or owns (e.g., their own generated images). Never publish or name third-party clips or product screenshots.
+- **`cook/` is working state:** keep it out of public repos unless the user explicitly asks to include it (and never include third-party references or blind keys).
+
+Example of honest numbers (from the original Athenaion demo by Leon Lin):
 - 9 AI-generated reference images
-- about 45h
-- 55 subagents, up to 12 in parallel
-- about 45k lines of JavaScript
-- about 11M output tokens
-- about $1.8k to $2.3k API-equivalent, run on a Max plan
-- rendered in 4K on an integrated AMD Radeon 780M
+- ~45h total, 55 subagents (up to 12 parallel)
+- ~45k lines of JS, ~11M output tokens (~$1.8k–$2.3k API-equivalent)
+- 4K render on an integrated AMD Radeon 780M
 
 ## Privacy scan before anything goes public
 
-- Search the repo, `docs/PROMPT.md` and the README for API keys, tokens, `.env` files, private keys, personal paths, emails and private names:
-  `git grep -nIE "(sk-[A-Za-z0-9]|api[_-]?key|secret|token|BEGIN [A-Z ]*PRIVATE KEY)"`
-- Prompts are the riskiest file. Real prompts sometimes contain a key pasted in plain text. Remove it and tell the user to rotate it.
-- Check that `.gitignore` covers `.env`, render caches and large frame folders.
+Run an expanded scan across the entire repo, `docs/PROMPT.md`, and `README.md` before committing or pushing publicly:
+
+```bash
+git grep -nIE "(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16}|api[_-]?key|secret|token|BEGIN [A-Z ]*PRIVATE KEY|/Users/[^/]+/|/home/[^/]+/)"
+```
+
+- **Prompts are the riskiest file:** pasted logs or prompts often contain keys, local user home paths, or email addresses. Scrub them and tell the user to rotate any exposed credential.
+- Verify `.gitignore` covers `.env*`, render frame caches, large output videos, and `cook/` (unless intentionally tracked).
 
 ## The post
 
-Posting is the user's action. If asked, draft the post: what it is, that it is 100% code, the model and the time it took. Link the repo.
+Publishing is always the user's action. If asked, draft a concise post: what was built, whether it is 100% procedural code, the model and harness, honest time/numbers, and the repo link.
