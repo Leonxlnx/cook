@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Document spatial diff heatmap inputs for "recreate closely" Gemini critics, Round 0 calibration, and pre-critic `--prev` regression gating. |
 | `20261214.01` | Initial Antigravity + Gemini runbook covering native tools, subagents, Artifacts, and vision/scoring calibration. |
 
 # Antigravity & Gemini Runbook
@@ -33,7 +34,8 @@ define_subagent(
 ```
 
 - **Model choice:** Invoke critics with `Model: "inherit"` or `Model: "pro"`. Never use `flash_lite` (and avoid `flash` as sole critic) for strict art-direction or material fidelity judgment.
-- **Zero-context isolation:** Pass *only* the current round's per-shot comparison paths (`cook/compare/rNN/S01.jpg`, ...), detail crop paths (`cook/compare/rNN/crops/S01_crops.jpg`, ...), and the rubric prompt from [loop-and-critics.md](./loop-and-critics.md). Never pass source code, git diffs, prior scores, elapsed hours, or `--blind` answer keys.
+- **Zero-context isolation:** Pass *only* the current round's per-shot comparison paths (`cook/compare/rNN/S01.jpg`, ...), detail crop paths (`cook/compare/rNN/crops/S01_crops.jpg`, ...), spatial diff heatmaps (`cook/compare/rNN/diff/S01_diff.jpg`, **only** on `"recreate closely"` runs), and the rubric prompt from [loop-and-critics.md](./loop-and-critics.md). Never pass source code, git diffs, prior scores, elapsed hours, or `--blind` answer keys (and never pass `_diff` images during `--blind` checks or `"same quality, own style"` runs).
+- **Pre-critic regression gate:** Run `scripts/color-check.mjs --prev cook/compare/r(N-1)/color.json --out-json cook/compare/rNN/color.json` (plus `--spatial` on `"recreate closely"` runs) *before* spawning `cook-critic` subagents. If the gate trips (`REGRESSION GATE: FAILED`), fix or revert the objective regression first instead of wasting critic turns on a worse render.
 - **Deterministic fan-out:** For large builds (6+ shots × 3 critics), you can use `run_workflow` (read the `run-workflow` skill first) to fan out critics in parallel and compute exact medians + spread checks in Python.
 
 ## 3. Gemini Vision & Scoring Calibration
@@ -42,7 +44,7 @@ Gemini models have specific strengths and failure modes in visual loops. Follow 
 
 1. **Never rely on a single tall stacked strip for critique.**
    - Stacking 9–12 shots into one `1920x6480` image downsamples fine textures, distant foliage, reflections, and UI typography.
-   - Always run `side-by-side.mjs` with `--per-shot` and `--crops` so critics call `read_file` on individual shots (`S01.jpg`, `S02.jpg`, ...) and 3-band detail crops (`S01_crops.jpg`). Use `--out overview.jpg` only for cross-shot palette consistency.
+   - Always run `side-by-side.mjs` with `--per-shot` and `--crops` so critics call `read_file` on individual shots (`S01.jpg`, `S02.jpg`, ...) and 3-band detail crops (`S01_crops.jpg`). On `"recreate closely"` runs with locked camera/viewport framing, also pass `--diff` so Gemini critics can inspect `S01_diff.jpg` to catch 15–30px layout, horizon, or shadow shifts that are easy to miss across a side-by-side gap. Use `--out overview.jpg` only for cross-shot palette consistency.
 2. **Enforce evidence-first scoring.**
    - Gemini (and other reasoning models) anchor upward if asked for a numeric score before listing defects.
    - Always use the evidence-first critic prompt in [loop-and-critics.md](./loop-and-critics.md): enumerate `P0` / `P1` / `P2` defects with regions first, then deduce dimension scores strictly from the defect list.

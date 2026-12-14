@@ -15,6 +15,7 @@ description: >-
 
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Add Round 0 greybox/pipeline calibration, opt-in spatial diff/SSIM for "recreate closely" runs, and pre-critic `--prev` regression gate. |
 | `20261214.01` | Adapt for Antigravity + Gemini (dual-harness with Claude Code / Codex): native multimodal inspection, per-shot/crop/blind harness, evidence-first critics, and Antigravity orchestration. |
 
 # Cook
@@ -36,12 +37,12 @@ All run state lives in `cook/` at the project root. These files are your memory 
 | `cook/SHOTS.md` | One shot per reference: camera, framing, what to take from it. |
 | `cook/ROUNDS.md` | The ledger. Copy `templates/ROUNDS.md` and add one entry per round. |
 | `cook/refs/` | The references, numbered `R01`, `R02` for images and `V01`, `V02` for videos. |
-| `cook/stills/rNN/` | Rendered stills of round `NN` (`S01.png`, ...). |
-| `cook/compare/rNN/` | Per-shot side-by-side images (`S01.jpg`), 1:1 detail crops (`crops/S01_crops.jpg`), and optional overview (`overview.jpg`). |
+| `cook/stills/rNN/` | Rendered stills of round `NN` (`S01.png`, ...; `r00` holds Round 0 calibration). |
+| `cook/compare/rNN/` | Per-shot side-by-sides (`S01.jpg`), 1:1 crops (`crops/S01_crops.jpg`), spatial diff heatmaps (`diff/S01_diff.jpg`, "recreate closely" only), `color.json` baseline, and optional `overview.jpg`. |
 
 ## Start or resume
 
-- `cook/BRIEF.md` exists and the run is not shipped: you are resuming. Read `BRIEF.md`, `SHOTS.md`, and the last two `ROUNDS.md` entries, then start the next round (step 6). Do not re-ask, restart, or rebuild what works.
+- `cook/BRIEF.md` exists and the run is not shipped: you are resuming. Read `BRIEF.md`, `SHOTS.md`, and the last two `ROUNDS.md` entries, then start the next round (if `r00` is logged, start at Round 1; otherwise resume step 6). Do not re-ask, restart, or rebuild what works.
 - After every context compaction (e.g., `/compact`), do the same before your next action.
 - `cook/` holds a shipped run: move it to `cook-archive/<date>/` and start at step 1.
 - No `cook/` folder: start at step 1.
@@ -90,21 +91,23 @@ Defaults unless `BRIEF.md` says otherwise. Full rules: [references/rules.md](./r
 
 ### 6. Loop
 
-Before round 1, build the deterministic harness: a fixed camera preset per shot, a still renderer, and the bundled measurement scripts (Node 18+ and `ffmpeg`/`ffprobe` on PATH):
-- Per-shot comparisons + 1:1 detail crops (preferred for Gemini & vision models to avoid downsampling fine detail):
-  `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/r01 --crops cook/compare/r01/crops --out cook/compare/r01/overview.jpg --aspect auto cook/refs/R01.png cook/stills/r01/S01.png ...`
-- Objective color/contrast check:
-  `node <skill>/scripts/color-check.mjs cook/refs/R01.png cook/stills/r01/S01.png ...`
-- Blind-pair check (keep the `--key` file out of critic prompts):
-  `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/r01/blind --blind --key cook/compare/r01/blind_key.json cook/refs/R01.png cook/stills/r01/S01.png ...`
+Before Round 1, run **Round 0 (Greybox & Pipeline Calibration)** (under 15 minutes; skip only for pure static UI with no 3D/camera/tone-mapping pipeline): lock fixed camera presets and FOV with rough massing, verify `sRGB` output color space, tone mapping, exposure, sun angle, and sky/fog base tint against `color-check.mjs`, confirm a deterministic frame-index clock, and verify the offline still + comparison harness end-to-end. Save `cook/compare/r00/color.json` and log `Round 00 (Calibration)` in `cook/ROUNDS.md`.
+
+Bundled harness commands (Node 18+ and `ffmpeg`/`ffprobe` on PATH):
+- Per-shot comparisons + 1:1 detail crops (preferred for Gemini & vision models to avoid downsampling fine detail); add `--diff cook/compare/rNN/diff` **only** when `BRIEF.md` says `"recreate closely"`:
+  `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/rNN --crops cook/compare/rNN/crops [--diff cook/compare/rNN/diff] --out cook/compare/rNN/overview.jpg --aspect auto cook/refs/R01.png cook/stills/rNN/S01.png ...`
+- Objective color/contrast check + **Pre-Critic Regression Gate** (add `--spatial` **only** when `BRIEF.md` says `"recreate closely"`):
+  `node <skill>/scripts/color-check.mjs [--spatial] --prev cook/compare/r(N-1)/color.json --out-json cook/compare/rNN/color.json cook/refs/R01.png cook/stills/rNN/S01.png ...`
+- Blind-pair check (keep `--key` out of critic prompts; never combine `--blind` with `--diff`):
+  `node <skill>/scripts/side-by-side.mjs --per-shot cook/compare/rNN/blind --blind --key cook/compare/rNN/blind_key.json cook/refs/R01.png cook/stills/rNN/S01.png ...`
 
 Each round:
 1. **Focus:** open user feedback first, else the weakest dimension in the weakest shot. If 2 consecutive rounds stall (< 2-point gain or regression), pause knob-tweaking and fix the underlying pipeline/architecture root cause.
 2. **Build:** fix in depth. Split independent modules across parallel subagents with strictly disjoint file ownership (Wave 1) and serialized integration (Wave 2). Keep the build runnable.
 3. **Render:** stills from fixed shot presets matching reference aspect ratio; for motion, short clips + contact sheets.
-4. **Compare:** generate per-shot side-by-side images and detail crops (and blind pairs at milestone rounds).
-5. **Measure:** run `scripts/color-check.mjs`, frame time, and seconds per rendered frame.
-6. **Critique:** launch at least 2 fresh-context critics (no history, no code, no brief, no self-score) using **evidence-first prompts** (list concrete defects before assigning scores). Pass per-shot images + crops, not only a giant stacked strip.
+4. **Compare:** generate per-shot side-by-side images and detail crops (plus `--diff` heatmaps only for `"recreate closely"` runs, and blind pairs at milestone rounds).
+5. **Measure & Regression Gate:** run `scripts/color-check.mjs` with `--prev` and `--out-json` (plus `--spatial` only for `"recreate closely"`), frame time, and seconds per rendered frame. If `REGRESSION GATE: FAILED`, fix or revert the regressed shot/pipeline before spending critic subagents (unless deliberately accepting a temporary shift during a structural rewrite, logged under Decisions).
+6. **Critique:** launch at least 2 fresh-context critics (no history, no code, no brief, no self-score) using **evidence-first prompts** (list concrete defects before assigning scores). Pass per-shot images + crops (and `_diff` heatmaps on `"recreate closely"` runs), never only a giant stacked strip.
 7. **Log:** append the round to `cook/ROUNDS.md` and commit locally if using git.
 8. **Gate update:** deliver stills and progress note without blocking; keep going.
 9. **Context hygiene & Stop check:** compact every 4–6 rounds if visual context grows heavy. Run the Stop check; if it fails, start the next round now.
@@ -138,7 +141,8 @@ Finishing before the floor means the bar was read too loosely. Re-inspect refere
 - Start the final render before the user approves the stills.
 - Feed a giant stacked strip alone to a vision critic when fine detail matters.
 - Let a critic output scores before enumerating concrete defects, or let your own score decide a stop.
-- Leak the `--blind` answer key into a critic prompt.
+- Leak the `--blind` answer key into a critic prompt, or combine `--diff` with `--blind`.
+- Enable `--diff` heatmaps or `--spatial` SSIM/PSNR on `"same quality, own style"` runs where layout differs intentionally.
 - Copy one reference element 1:1, or name third-party reference clips in public files.
 - Report a number you did not measure or a check you did not run.
 - Put API keys, tokens, or personal paths in anything you publish.

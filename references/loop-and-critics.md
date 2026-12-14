@@ -1,17 +1,46 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Add Round 0 greybox/pipeline calibration gate, pre-critic `--prev` regression gate, and `"recreate closely"` diff heatmap guidance for critics. |
 | `20261214.01` | Add evidence-first critic prompts, per-shot/crop vision workflow, blind-pair prompt, Wave 1/2 parallel builder isolation, stagnation circuit breaker, and dual-harness pacing/reporting. |
 
 # Loop and Critics
 
-## The harness (build before Round 1)
+## The harness & Round 0: Greybox and Pipeline Calibration
 
-Build these once so every round is cheap, deterministic, and repeatable:
+Build the deterministic harness once before Round 1, then run a fast **Round 0 (< 15 minutes)** before sculpting hero geometry or materials. *(Skip Round 0 only on pure static UI builds with no 3D/camera/tone-mapping pipeline.)*
+
+**Harness components:**
 - A fixed camera preset per shot from `cook/SHOTS.md` (or fixed viewport + state script for UI).
-- A still renderer writing `cook/stills/rNN/S01.png`, `S02.png`, … using the offline/full-quality path.
-- Comparison command using `scripts/side-by-side.mjs` (`--per-shot`, `--crops`, and optional `--out overview.jpg`).
-- Objective color/contrast check using `scripts/color-check.mjs`.
+- A still renderer writing `cook/stills/rNN/S01.png`, `S02.png`, ... using the offline/full-quality path and a deterministic frame-index clock (never wall-clock time).
+- Comparison command via `scripts/side-by-side.mjs` (`--per-shot`, `--crops`, optional `--out overview.jpg`, plus `--diff` **only** for `"recreate closely"` runs).
+- Objective measurement + regression check via `scripts/color-check.mjs` (`--out-json` + `--prev`, plus `--spatial` **only** for `"recreate closely"` runs).
 - For video: a short clip renderer (3–5s at target fps) and contact sheet generator.
+
+**Round 0 checklist (must pass before Round 1):**
+1. **Camera & horizon lock:** render rough greybox massing (terrain silhouette, major volumes, horizon line) from every preset in `cook/SHOTS.md` and verify zero `ASPECT_MISMATCH` flags. On `"recreate closely"` runs, inspect `cook/compare/r00/diff/S01_diff.jpg` to fix FOV and horizon placement before building detailed assets.
+2. **Color & lighting pipeline calibration:** verify output color space (`sRGB`), tone mapping (ACES/AgX) and exposure, primary light direction, and base sky/fog/haze colors against references using `scripts/color-check.mjs`. Fix global greyness or crushed exposure here rather than repainting dozens of materials in Round 4.
+3. **End-to-end smoke proof:** confirm the offline renderer, `side-by-side.mjs`, and `color-check.mjs --out-json cook/compare/r00/color.json` all execute cleanly and measure seconds per frame.
+4. **Baseline commit:** log `## Round 00 (Calibration)` in `cook/ROUNDS.md` and commit locally so Round 1 starts from a verified pipeline and baseline `color.json`.
+
+## Pre-critic regression gate
+
+Every round from Round 1 onward, run `scripts/color-check.mjs` against the previous accepted round's JSON baseline **before** invoking critic subagents:
+
+```bash
+# Add --spatial ONLY for "recreate closely" runs
+node <skill>/scripts/color-check.mjs \
+  [--spatial] \
+  --prev cook/compare/r(N-1)/color.json \
+  --out-json cook/compare/rNN/color.json \
+  [--fail-on-regression] \
+  cook/refs/R01.png cook/stills/rNN/S01.png ...
+```
+
+- `--out-json` is always written before exiting (even if `--fail-on-regression` exits with code `2`), so measured numbers are never lost.
+- **When `REGRESSION GATE: PASS`:** proceed immediately to fresh-context critics.
+- **When `REGRESSION GATE: FAILED`:** stop before spawning critics. Read the regressed shot(s) and metric(s) (saturation/brightness/contrast worsening, localized worst-cell spike, new `ASPECT_MISMATCH`, or `--spatial` SSIM drop):
+  1. Fix the regression or revert to `Best so far`, re-render, and re-run the gate until it passes.
+  2. Only bypass the gate if an intentional architectural rewrite temporarily shifts baseline metrics while unlocking a major visual fix; log the exact reason under `Decisions` in `cook/ROUNDS.md` before running critics.
 
 ## Choosing the focus
 
@@ -37,7 +66,7 @@ Split independent work across parallel subagents (separate scenes, terrain, foli
 ## Critics
 
 - **Fresh context:** A brand-new read-only subagent with zero prior history, no code, no brief, and no self-score. Do not tell it who built the render, how long it took, or what changed. (In Antigravity, define a read-only `cook-critic` via `define_subagent` and invoke fresh instances on `Model: "inherit"` or `"pro"`.)
-- **Resolution hygiene (critical for Gemini & vision models):** Pass **per-shot** comparison images (`cook/compare/rNN/S01.jpg`, …) and **1:1 detail crop sheets** (`cook/compare/rNN/crops/S01_crops.jpg`, …). Do **not** pass only a giant vertically stacked strip where fine detail gets downsampled away.
+- **Resolution hygiene (critical for Gemini & vision models):** Pass **per-shot** comparison images (`cook/compare/rNN/S01.jpg`, ...) and **1:1 detail crop sheets** (`cook/compare/rNN/crops/S01_crops.jpg`, ...). On `"recreate closely"` runs, also attach spatial diff heatmaps (`cook/compare/rNN/diff/S01_diff.jpg`) to expose subtle silhouette, horizon, or shadow misalignment; omit `_diff` on `"same quality, own style"` runs and never include `_diff` during `--blind` checks. Do **not** pass only a giant vertically stacked strip where fine detail gets downsampled away.
 - **At least two critics per round** (three for large builds or milestone rounds; a second model family as one critic helps when available).
 - **Aggregation:** Take the median per dimension. If critics diverge by `> 10` points (or `> 1.0` on a 10-point scale), add a third critic and note the spread.
 - **Calibration:** Apply the user calibration offset from `BRIEF.md`. Log both raw and calibrated medians.
@@ -51,6 +80,7 @@ Always require concrete defects **before** scores to prevent upward anchoring:
 You are an uncompromising art director seeing this work for the first time.
 Inspect every attached comparison image and its 3-band detail crop sheet (horizon, center, foreground).
 Each pair shows the reference on the left and the render on the right.
+[If "recreate closely" diff heatmaps are attached: also inspect each SNN_diff image, where bright red/yellow/white marks spatial or color mismatch over the dimmed reference.]
 
 Use these anchored bands (0-100):
 - <70: clearly synthetic, wrong light/mood, or missing major elements (multiple P0 defects)

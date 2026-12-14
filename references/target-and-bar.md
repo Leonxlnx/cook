@@ -1,5 +1,6 @@
 | Version | Summary |
 | :--- | :--- |
+| `20261214.02` | Add `--spatial` SSIM/PSNR and `--diff` spatial heatmaps strictly for "recreate closely" runs, plus `--prev` / `--out-json` regression tracking. |
 | `20261214.01` | Add anchored 0-100 rubric, native multimodal video/audio analysis, runnable `scripts/color-check.mjs`, and automated `--blind` pair testing. |
 
 # Target and Bar
@@ -103,17 +104,41 @@ Models drift upward without concrete behavioral anchors. Every critic must tie s
 
 Label every number in `ROUNDS.md` as one or the other. Never report a critic similarity score as measured.
 
-### Objective color & contrast check (`scripts/color-check.mjs`)
+### Objective color, contrast & regression check (`scripts/color-check.mjs`)
 
-Run the bundled aspect-preserving color check every round (requires only Node 18+ and `ffmpeg`/`ffprobe`, zero Python dependencies):
+Run the bundled aspect-preserving color check every round (requires only Node 18+ and `ffmpeg`/`ffprobe`, zero Python dependencies) and persist `--out-json` so the next round can run the pre-critic regression gate via `--prev`:
 
 ```bash
+# Round 0 baseline (add --spatial ONLY for "recreate closely" runs)
 node <skill>/scripts/color-check.mjs \
-  cook/refs/R01.png cook/stills/rNN/S01.png \
-  cook/refs/R02.png cook/stills/rNN/S02.png
+  --out-json cook/compare/r00/color.json \
+  cook/refs/R01.png cook/stills/r00/S01.png \
+  cook/refs/R02.png cook/stills/r00/S02.png
+
+# Round N with pre-critic regression gate (add --fail-on-regression for exit code 2 on failure)
+node <skill>/scripts/color-check.mjs \
+  --prev cook/compare/r00/color.json \
+  --out-json cook/compare/r01/color.json \
+  cook/refs/R01.png cook/stills/r01/S01.png \
+  cook/refs/R02.png cook/stills/r01/S02.png
 ```
 
-Use `--json` for structured logs or `--grid 6` for finer regional granularity. It measures per-cell HSV saturation delta, brightness delta, luma contrast delta, and saturation-weighted hue shift, flagging `TOO_GREY`, `OVERSATURATED`, `TOO_DARK`, `TOO_BRIGHT`, and `LOW_CONTRAST` along with the exact worst grid cell (e.g., `r1c2 (top-center)`). A negative saturation delta means the render is greyer than the reference.
+Use `--json` for structured stdout or `--grid 6` for finer regional granularity. It measures per-cell HSV saturation delta, brightness delta, luma contrast delta, and saturation-weighted hue shift, flagging `ASPECT_MISMATCH`, `TOO_GREY`, `OVERSATURATED`, `TOO_DARK`, `TOO_BRIGHT`, and `LOW_CONTRAST` along with the exact worst grid cell (e.g., `r1c2 (top-center)`). A negative saturation delta means the render is greyer than the reference.
+
+### Spatial alignment & SSIM convergence (`"recreate closely"` only)
+
+> **Scope guard:** Use `--diff` and `--spatial` **only** when `BRIEF.md` specifies `"recreate closely"` with locked camera presets or fixed UI viewports. **Do not** enable them on `"same quality, own style"` runs, where layout and silhouettes differ intentionally and pixel-aligned metrics would produce false alarms.
+
+- **Spatial diff heatmaps (`scripts/side-by-side.mjs --diff`):** overlays an equal-RGB-weighted difference heatmap (red -> orange -> yellow -> white-hot) on a 35%-dimmed monochrome reference landmark guide (`S01_diff.jpg`). Immediately exposes horizon/FOV drift, misaligned UI spacing, or missing shadows across a side-by-side gap. Never combine `--diff` with `--blind`.
+  ```bash
+  node <skill>/scripts/side-by-side.mjs \
+    --per-shot cook/compare/rNN \
+    --crops cook/compare/rNN/crops \
+    --diff cook/compare/rNN/diff \
+    --aspect auto \
+    cook/refs/R01.png cook/stills/rNN/S01.png ...
+  ```
+- **SSIM & PSNR convergence (`scripts/color-check.mjs --spatial`):** computes `ffmpeg` lossless planar-RGB SSIM (`0.0000` to `1.0000`) and PSNR (`dB`, or `identical: true` when `inf`) per shot, tracking an objective spatial convergence curve across rounds and tripping the `--prev` regression gate if SSIM drops by `>= 0.015` (configurable via `--reg-ssim`).
 
 Also measure every round where applicable:
 - Realtime frame time (ms / FPS) and memory.
