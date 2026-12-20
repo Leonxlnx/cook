@@ -1,67 +1,74 @@
+| Version | Summary |
+| :--- | :--- |
+| `20261214.01` | Add native multimodal audio review (Gemini `read_file`) + `ffmpeg` loudness checks, and generalize hardware/offline rendering beyond Radeon 780M. |
+
 # Rules
 
-Defaults for every cook run. The brief can change any of them. The user's own bans add to the list.
+Defaults for every Cook run. `cook/BRIEF.md` can override any of them, and the user's own bans add to this list.
 
 ## Assets
 
-- Zero external assets by default: every mesh, texture, shader and effect is generated in code. No downloaded models, textures, HDRIs or image files.
-- Why: it is the impressive part (people often do not believe it), and it forces the model to build things instead of downloading a tree, which shows what the model can really do.
-- It applies when the point is the flex: worlds, environments and films that show what code can do. The brief can relax it.
-- If anything external is used, list it in the credits. Never hide it.
+- **Zero external assets by default:** every mesh, texture, shader, and effect is generated in code, with no downloaded models, textures, HDRIs, or image files.
+- **Why:** when the point is the code-only flex (3D worlds, procedural films), building everything in code forces real craft instead of pasting stock assets.
+- `BRIEF.md` can relax this rule (e.g., product launch videos or client UI builds).
+- Whenever any external asset is used, credit it explicitly in the README and credits section. Never hide it.
 
 ## Sound
 
-- Code-made music and sound are allowed only if they truly hold up. Sometimes they do (the Chinese landscapes and the alpine lake). Code-made sound effects often sound cheap, especially in launch videos.
-- Otherwise use professional free sound libraries and licensed music. Check that the license allows the use, and credit artist and source in the README and the post. The Clawd film had its whole soundtrack replaced with real licensed recordings.
-- If a listening skill such as earshot is available, use it. Otherwise say plainly that the sound was not reviewed by ear, and check what can be measured: sync with cuts, levels, no clipping.
+- **Code-made music and SFX** are allowed only if they genuinely hold up. Procedural synthesis often sounds thin or cheap, especially in launch videos.
+- Otherwise use free, properly licensed sound libraries and music. Verify the license permits the intended use and credit artist and source in the README and post.
+- **Reviewing sound:**
+  - **On natively multimodal models (Antigravity / Gemini):** listen to rendered `.wav`, `.mp3`, or `.mp4` audio directly via `read_file` to judge mix balance, tone quality, cheap-synth tells, and cut sync.
+  - **On text/image-only harnesses:** use an audio review tool if installed (e.g., `earshot`), or state plainly `"not reviewed by ear"` in `ROUNDS.md`.
+  - **Always run objective audio measurements** via `ffmpeg` (`volumedetect` / `ebur128`) to verify no clipping (`max_volume < -0.5 dB`), sensible loudness (`-14` to `-18 LUFS` for web/X), and proper duration/sync.
 
 ## Launch and product videos
 
-- The zero-asset rule usually flips here. Real logos, real product screens and real photos beat drawn SVG people and SVG stand-ins.
-- Use the real product UI as reference, and in the video where the brief allows it.
+- The zero-asset rule usually flips here: real logos, real product screens, and real photography beat drawn SVG people and SVG mockups.
+- Use the real product UI as reference and directly in the video where `BRIEF.md` permits.
 
 ## Slop ban list
 
-Never use these unless the user asks for them:
+Never use these unless the user explicitly asks for them:
 - eyebrow labels
 - monospace uppercase text
 - random serif fonts
 - purple gradients, and purple as a default accent
-- beige
-- 01 / 02 / 03 counters
+- beige backgrounds
+- `01 / 02 / 03` decorative counters
 - glowing orbs
-- shockwave rings or circles popping out of things
-- decorative particles
-- long thin decorative lines
-- em dashes in any text
-- in motion: generic moves such as an icon floating up for no reason
+- shockwave rings or circles popping out of elements
+- decorative floating particles
+- long thin decorative divider lines
+- em dashes in on-screen or UI copy
+- in motion: unmotivated generic moves (e.g., an icon floating up for no reason)
 - in sound: rising-pitch whips and cheap synth bells
 
-Films and world showcases usually get no text on screen at all.
+Films and world showcases usually have **no text on screen at all**.
 
 ## Color
 
-- Color is one of the most important things and the most common failure. Compare it with the references every round.
-- Cinematic and realistic: not grey, not washed out, not oversaturated. Light and shadows have to match too.
-- Check per region (sky, water, foliage, ground, stone, skin) with the color check in `target-and-bar.md`.
-- If everything is grey, check the pipeline before repainting materials: output color space, tone mapping, exposure, fog and haze color.
+- Color is the single most common failure mode. Run `scripts/color-check.mjs` against the references every round.
+- Cinematic and faithful to the references: never grey or washed out, never oversaturated. Light direction, atmosphere, and shadow tint must match too.
+- Check per region (sky, water, foliage, ground, stone, skin) using both `color-check.mjs` worst-cell output and 1:1 detail crops.
+- **Fix the pipeline before repainting materials:** if everything reads grey or flat, check output color space (`sRGB`), tone mapping (ACES/AgX exposure), sky/ambient light color, and fog/haze density before tuning individual material colors.
 
 ## Detail
 
-- Every building, tree, rock and waterfall gets care. Nothing may look copy-pasted or simple: vary shape, color and scale per instance.
-- The world must read as detailed from far away. Render everything to the horizon and give far trees detail, also in half-wide shots. Never cut draw distance in final renders.
-- Water and waterfalls have to look real: color, motion, reflections.
+- Every hero building, tree, rock, and waterfall gets deliberate structure. Nothing may look copy-pasted: vary silhouette, scale, rotation, and tint per instance.
+- **Far distance matters:** render to the horizon and keep distant silhouettes and foliage detailed, especially in half-wide shots and horizon crops (`SNN_crops.jpg`). Never truncate draw distance in final renders.
+- Water and waterfalls must read convincingly in color, motion, foam, and reflections.
 
-## Weak GPU: quality from offline rendering
+## Realtime vs. offline rendering
 
-A weak GPU (for example an integrated Radeon 780M) is no reason for lower quality. Keep the realtime path efficient and get the quality from offline rendering.
-- Realtime preview: lower resolution and fewer samples, only for working.
-- Stills and the final video: rendered frame by frame offline at full quality, however long each frame takes.
-- Sub-frame accumulation: render several sub-frames per output frame and average them. Jitter time inside the shutter for motion blur, the light position for soft shadows, the lens position for depth of field, and the sub-pixel offset for anti-aliasing.
-- Drive animation from the frame number, not the wall clock, so every render is repeatable.
-- Measure seconds per frame on a short test before any long render.
+Hardware limits (integrated GPUs, laptop thermals, Apple Silicon unified memory, or software WebGL) are never a reason to lower final visual quality. Keep realtime preview nimble and get final quality from offline rendering:
+- **Realtime preview:** lower resolution and fewer samples, strictly for interactive checks.
+- **Stills and final video:** render frame by frame offline at full quality, however many seconds each frame takes.
+- **Sub-frame accumulation:** render multiple sub-frames per output frame and average them. Jitter shutter time (motion blur), light position (soft shadows), lens aperture (depth of field), and sub-pixel offset (anti-aliasing).
+- **Deterministic clock:** drive all animation from the frame index, never wall-clock time (`Date.now()` / `performance.now()`), so every render is bit-for-bit repeatable and resumable.
+- Measure seconds per frame on a short 3–5 second test before starting any long render.
 
 ## Workspace
 
-- Work only inside the project folder.
+- Work strictly inside the project folder (plus Antigravity's artifact directory when updating the visual review gallery).
 - Keep the build runnable at the end of every round. A broken build is a failed round.
